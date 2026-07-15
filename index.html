@@ -63,8 +63,8 @@ h2{font-size:1.15rem;font-weight:650;margin-bottom:4px}
 .ph-cols i.f{background:linear-gradient(180deg,var(--petrol),#137a86);border-color:transparent}
 .ph-cols i.g{background:linear-gradient(180deg,var(--gold),#b98400);border-color:transparent}
 .ph-meta{flex:1;min-width:0}
-.ph-name{font-weight:650;font-size:.95rem}
-.ph-tag{font-family:var(--mono);font-size:.66rem;color:var(--dim);letter-spacing:.12em;text-transform:uppercase;margin-top:2px}
+.ph-name{display:block;font-weight:650;font-size:.95rem}
+.ph-tag{display:block;font-family:var(--mono);font-size:.66rem;color:var(--dim);letter-spacing:.12em;text-transform:uppercase;margin-top:2px}
 .ph-pct{font-family:var(--mono);font-size:.74rem;color:var(--muted)}
 .ph-body{display:none;border-top:1px solid var(--line);padding:6px 16px 14px}
 .phase.open .ph-body{display:block}
@@ -163,6 +163,10 @@ h2{font-size:1.15rem;font-weight:650;margin-bottom:4px}
 .tile.ok{border-color:var(--ok);opacity:.4;pointer-events:none}
 .no{border-color:var(--bad)!important;animation:shake .3s}
 @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.drillrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid var(--line);margin-top:8px;padding-top:12px}
+.drill-label{font-family:var(--mono);font-size:.62rem;letter-spacing:.16em;color:var(--dim);text-transform:uppercase}
+.drill{font-size:.76rem;border:1px solid var(--petrol-soft);background:var(--petrol-soft);color:var(--petrol);border-radius:99px;padding:6px 12px}
+.drill:active{transform:scale(.97)}
 .bigbtns{display:flex;gap:10px;margin-bottom:12px}
 .tf{flex:1;padding:20px 0;border-radius:12px;font-weight:750;font-size:1rem;letter-spacing:.08em;
   border:1px solid var(--line);background:var(--surface2)}
@@ -207,7 +211,7 @@ h2{font-size:1.15rem;font-weight:650;margin-bottom:4px}
   </div>
   <div id="phaseList"></div>
   <div class="footer">
-    Links verified 14 Jul 2026 &middot; v1.1 arcade<br><br>
+    Links verified 14 Jul 2026 &middot; v1.2 arcade<br><br>
     <button id="resetBtn">reset all progress</button>
   </div>
 </main>
@@ -278,6 +282,7 @@ h2{font-size:1.15rem;font-weight:650;margin-bottom:4px}
       <div class="score-note" id="pDoneNote"></div>
       <div class="qnav">
         <button class="btn ghost" id="pBack">Arcade</button>
+        <button class="btn tiny ghost" id="pStudy" style="display:none"></button>
         <button class="btn gold" id="pRetry">Play again</button>
       </div>
     </div>
@@ -750,7 +755,29 @@ function renderTop(){
   $('nextCta').onclick=()=>{ if(!nm)return; openPhase(nm.ph); document.querySelector('[data-ph="'+nm.ph+'"]').scrollIntoView({behavior:'smooth'}); };
 }
 
+/* ---------------- view switching ---------------- */
+function gotoView(v){
+  document.querySelectorAll('.view').forEach(x=>x.classList.remove('on'));
+  $('view-'+v).classList.add('on');
+  document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+  $('chatbar').classList.toggle('on',v==='tutor');
+  window.scrollTo(0,0);
+}
+
 /* ---------------- render: phases ---------------- */
+function gamesOf(p){
+  const g=[];
+  if(p===0)g.push({k:'match',i:'\u{1F0CF}',t:'Translate Rush'});
+  MISSIONS.filter(m=>m.ph===p).forEach(m=>g.push({k:'ms:'+m.id,i:m.i,t:m.t}));
+  SEQS.filter(s=>s.ph===p).forEach(s=>g.push({k:'seq:'+s.id,i:s.i,t:s.t}));
+  g.push({k:'rapid',i:'⏱',t:'Rapid Fire'});
+  return g;
+}
+function drillRow(p){
+  return '<div class="drillrow"><span class="drill-label">Drill it</span>'
+    +gamesOf(p).map(g=>'<button class="drill" data-drill="'+g.k+'">'+g.i+' '+esc(g.t)+'</button>').join('')
+    +'</div>';
+}
 const SRC={sap:['SAP Learning','src-sap'],yt:['YouTube','src-yt'],lab:['Lab','src-lab'],app:['In-app','src-app'],doc:['SAP Docs','src-sap']};
 function colBars(p){
   const ms=modsOf(p);
@@ -782,6 +809,7 @@ function renderPhases(){
           +(m.url?'<a class="mod-link" href="'+m.url+'" target="_blank" rel="noopener">Open &nearr;</a>':'')
           +'</div></div></div>';
       }).join('')
+      +drillRow(ph.id)
       +'</div></section>';
   }).join('');
 }
@@ -895,10 +923,13 @@ function renderPlayHome(){
 }
 function showPlayRun(html){$('playHome').style.display='none';$('playDone').style.display='none';
   $('playRun').style.display='block';$('playRun').innerHTML=html;}
-function playDone(label,score,note){
+function playDone(label,score,note,ph){
   clearPlayTimers();
   $('playRun').style.display='none';$('playDone').style.display='block';
   $('pDoneLabel').textContent=label;$('pDoneScore').textContent=score;$('pDoneNote').textContent=note;
+  const sb=$('pStudy');
+  if(ph===undefined){sb.style.display='none';}
+  else{sb.style.display='block';sb.textContent='Study: Phase '+ph;sb.dataset.ph=ph;}
   renderPlayHome();renderTop();
 }
 function clearPlayTimers(){if(G.ctx&&G.ctx.timer){clearInterval(G.ctx.timer);G.ctx.timer=null;}}
@@ -940,7 +971,7 @@ function tapTile(i){
       const g=S.games=S.games||{};g.match=g.match||{};
       if(!g.match.bestTime||secs<g.match.bestTime)g.match.bestTime=secs;
       addXP(xp);
-      playDone('Translate Rush',secs+'s',c.n+' pairs, '+c.miss+' misses. +'+xp+' XP.'+(secs<=45?' Badge pace.':''));
+      playDone('Translate Rush',secs+'s',c.n+' pairs, '+c.miss+' misses. +'+xp+' XP.'+(secs<=45?' Badge pace.':''),0);
     }
   }else{
     e.classList.add('no');pe.classList.add('no');c.sel=-1;c.miss++;
@@ -1029,7 +1060,7 @@ function nextMissionStep(){
     const verdict=c.pts===max?'Clean run. The runbook writes itself.'
       :c.pts>=max*0.6?'Survived. Each feedback line on a miss is the lesson - replay for the clean run.'
       :'Rough night. Replay it; production would not grade on a curve.';
-    playDone(ms.t,c.pts+' / '+max,verdict+' +'+xp+' XP.');
+    playDone(ms.t,c.pts+' / '+max,verdict+' +'+xp+' XP.',ms.ph);
     return;
   }
   const st=ms.steps[c.i];
@@ -1077,7 +1108,7 @@ function tapSeq(i){
       const g=S.games=S.games||{};g.seq=g.seq||{};
       const rec=g.seq[c.sq.id]||{};rec.done=true;if(c.miss===0)rec.perfect=true;g.seq[c.sq.id]=rec;
       addXP(xp);
-      playDone(c.sq.t,c.miss===0?'Flawless':c.miss+' misses','Chain locked in. +'+xp+' XP.'+(c.miss===0?'':' Replay for the clean run.'));
+      playDone(c.sq.t,c.miss===0?'Flawless':c.miss+' misses','Chain locked in. +'+xp+' XP.'+(c.miss===0?'':' Replay for the clean run.'),c.sq.ph);
     }
   }else{
     btn.classList.add('no');c.miss++;
@@ -1149,6 +1180,7 @@ document.addEventListener('click',async ev=>{
     document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('on',b===t));
     $('chatbar').classList.toggle('on',t.dataset.v==='tutor');
     if(t.dataset.v==='tutor')renderChat();
+    if(t.dataset.v==='play'&&!G.type)renderPlayHome();
     window.scrollTo(0,0); return;
   }
   if(t.dataset.toggle!==undefined){ S._open=(S._open==+t.dataset.toggle)?null:+t.dataset.toggle; renderPhases(); return; }
@@ -1157,6 +1189,9 @@ document.addEventListener('click',async ev=>{
     save(); renderPhases(); renderTop(); return; }
   if(t.dataset.quiz!==undefined){ startQuiz(t.dataset.quiz==='mock'?'mock':+t.dataset.quiz); return; }
   if(t.dataset.play){ launchGame(t.dataset.play); return; }
+  if(t.dataset.drill){ gotoView('play'); launchGame(t.dataset.drill); return; }
+  if(t.id==='pStudy'){ const p=+t.dataset.ph; backToArcade(); openPhase(p); gotoView('path');
+    const el=document.querySelector('[data-ph="'+p+'"]'); if(el)el.scrollIntoView({behavior:'smooth'}); return; }
   if(t.dataset.tile!==undefined){ tapTile(+t.dataset.tile); return; }
   if(t.dataset.tf!==undefined){ rapidAnswer(+t.dataset.tf); return; }
   if(t.dataset.ms!==undefined){ missionChoose(+t.dataset.ms); return; }
