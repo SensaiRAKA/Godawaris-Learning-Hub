@@ -2,7 +2,7 @@
 
 A single-file mobile web app for a senior MS SQL Server DBA learning hands-on SAP HANA administration (mixed on-prem + HANA Cloud estate).
 
-**One file. No build. No dependencies.** Everything — 5-phase learning path, 28-row SQL Server→HANA translation map, 75-question quiz bank, 40-question timed C_DBADM mock exam, and an AI coach — lives in `index.html`.
+**One file. No build. No dependencies.** Everything — 5-phase learning path, 28-row SQL Server→HANA translation map, 75-question quiz bank, 40-question timed C_DBADM mock exam, an arcade of concept games, and an AI coach — lives in `index.html`.
 
 ---
 
@@ -25,11 +25,23 @@ Everything else (path, map, quizzes, mock, progress) works identically in both m
 
 **Later upgrade (optional):** a free Cloudflare Worker proxy holding the API key server-side, so no key ever lives in the browser. Good first Claude Code task.
 
+## The Arcade (Play tab)
+
+The concepts from the linked courses, gamified so they stick without the long reads:
+
+- **Translate Rush** — timed pair-matching built from the SQL Server↔HANA map.
+- **Rapid Fire** — 10-second true/false rounds with streak multipliers, drawn from all phases.
+- **Ops Missions** — branching "you're on call" incident scenarios (log-full at 2 a.m., HSR takeover, memory squeeze, first week in HANA Cloud). Every choice gets graded feedback.
+- **Chain Builder** — put runbook steps in order: crash recovery, point-in-time recovery, delta merge, HSR failback, security hardening.
+
+Everything pays **XP**: games, quizzes (+1/correct, mock +2), and completed modules (+15). Levels run Page Reader → HANA Admin every 250 XP, with badges for clean runs, 10-streaks, sub-45s matches and mock scores ≥80%.
+
 ## Maintaining content
 
 - **Quiz bank:** the `QUIZ` array in `index.html`. Format: `{p:phase, q:'question', o:[4 options], a:correctIndex, x:'one-line explanation'}`.
 - **Modules/links:** the `MODS` array. Format: `{id, ph, t:title, src:'sap|yt|lab|app|doc', min, why, url}`.
 - **Translation map:** the `MAP` array: `['SQL Server thing','HANA thing','note']`.
+- **Arcade:** `RAPID` (true/false statements `{p, s, t, x}`), `MISSIONS` (branching scenarios; option quality `q`: 2=best, 1=ok, 0=bad), `SEQS` (ordered runbook steps).
 
 ## Link verification note (14 Jul 2026)
 

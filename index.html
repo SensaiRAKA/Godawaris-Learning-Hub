@@ -149,6 +149,28 @@ h2{font-size:1.15rem;font-weight:650;margin-bottom:4px}
 .keycard input{width:100%;background:var(--surface2);border:1px solid var(--line);border-radius:10px;
   color:var(--ink);padding:11px 14px;font-size:.85rem;font-family:var(--mono);margin-bottom:10px}
 
+/* ---------- arcade ---------- */
+.pgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
+.pcard{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;text-align:left}
+.pcard .pi{font-size:1.25rem;display:block;margin-bottom:4px}
+.pcard.mission{border-color:var(--gold-soft)}
+.pcard .qt{font-weight:640;font-size:.9rem;margin:3px 0;display:block}
+.pcard .qs{font-family:var(--mono);font-size:.68rem;color:var(--petrol)}
+.tilegrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 12px}
+.tile{background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:10px;
+  font-size:.76rem;min-height:58px;text-align:left;line-height:1.35;overflow-wrap:anywhere;transition:border .12s,opacity .3s}
+.tile.sel{border-color:var(--petrol);background:var(--petrol-soft)}
+.tile.ok{border-color:var(--ok);opacity:.4;pointer-events:none}
+.no{border-color:var(--bad)!important;animation:shake .3s}
+@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.bigbtns{display:flex;gap:10px;margin-bottom:12px}
+.tf{flex:1;padding:20px 0;border-radius:12px;font-weight:750;font-size:1rem;letter-spacing:.08em;
+  border:1px solid var(--line);background:var(--surface2)}
+.tf.right{border-color:var(--ok);background:#0d2b1e}
+.tf.wrong{border-color:var(--bad);background:#2f1417}
+.tf:disabled{opacity:.75}
+#seqDone .opt{border-color:var(--ok);background:#0d2b1e;opacity:.85}
+
 /* ---------- bottom nav ---------- */
 .nav{position:fixed;left:0;right:0;bottom:0;z-index:21;display:flex;background:rgba(11,20,24,.96);
   backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:8px 6px calc(8px + env(safe-area-inset-bottom))}
@@ -179,12 +201,13 @@ h2{font-size:1.15rem;font-weight:650;margin-bottom:4px}
     <div class="crow"><span>CURRENT_PHASE</span><b class="hot" id="stPhase">P0 &middot; Translate</b></div>
     <div class="crow"><span>MODULES_DONE</span><b id="stMods">0 / 0</b></div>
     <div class="crow"><span>BEST_MOCK</span><b id="stMock">not attempted</b></div>
+    <div class="crow"><span>XP_LEVEL</span><b id="stXP">LV 1</b></div>
     <div class="crow"><span>CERT_TARGET</span><b>C_DBADM (role-based, 2024+)</b></div>
     <button class="next-cta" id="nextCta">Start Phase 0</button>
   </div>
   <div id="phaseList"></div>
   <div class="footer">
-    Links verified 14 Jul 2026 &middot; v1.0<br><br>
+    Links verified 14 Jul 2026 &middot; v1.1 arcade<br><br>
     <button id="resetBtn">reset all progress</button>
   </div>
 </main>
@@ -232,6 +255,35 @@ h2{font-size:1.15rem;font-weight:650;margin-bottom:4px}
   </div>
 </main>
 
+<!-- ================= PLAY / ARCADE ================= -->
+<main class="view" id="view-play">
+  <div id="playHome">
+    <div class="eyebrow">Arcade</div>
+    <h2>Play the concepts</h2>
+    <p class="sub">The ideas from the course links, turned into games. Match terms, survive incidents, order the runbooks. Every run pays XP.</p>
+    <div class="console">
+      <div class="ctitle">M_PLAYER_STATUS</div>
+      <div class="crow"><span>LEVEL</span><b class="hot" id="xpLevel"></b></div>
+      <div class="crow"><span>XP</span><b id="xpVal"></b></div>
+      <div class="crow"><span>BADGES</span><b id="badgeRow"></b></div>
+      <div class="membar"><i id="xpFill"></i></div>
+    </div>
+    <div class="pgrid" id="playGrid"></div>
+  </div>
+  <div id="playRun" style="display:none"></div>
+  <div id="playDone" style="display:none">
+    <div class="qbox">
+      <div class="eyebrow" id="pDoneLabel">Result</div>
+      <div class="score-big" id="pDoneScore"></div>
+      <div class="score-note" id="pDoneNote"></div>
+      <div class="qnav">
+        <button class="btn ghost" id="pBack">Arcade</button>
+        <button class="btn gold" id="pRetry">Play again</button>
+      </div>
+    </div>
+  </div>
+</main>
+
 <!-- ================= COACH ================= -->
 <main class="view" id="view-tutor">
   <div class="eyebrow">On-demand coach</div>
@@ -256,6 +308,7 @@ h2{font-size:1.15rem;font-weight:650;margin-bottom:4px}
   <button data-v="path" class="on"><svg viewBox="0 0 24 24"><path d="M4 20V9M10 20V4M16 20v-8M22 20H2"/></svg>Path</button>
   <button data-v="map"><svg viewBox="0 0 24 24"><path d="M8 3v18M16 3v18M3 8h18M3 16h18"/></svg>Map</button>
   <button data-v="quiz"><svg viewBox="0 0 24 24"><path d="M9 11l3 3 7-8M20 12v6a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h9"/></svg>Quiz</button>
+  <button data-v="play"><svg viewBox="0 0 24 24"><path d="M6 11h4M8 9v4M15 10h.01M18 12h.01M17.3 4H6.7a4 4 0 00-3.9 3.2L2 13a3 3 0 005.3 2.3L9 13h6l1.7 2.3A3 3 0 0022 13l-.8-5.8A4 4 0 0017.3 4z"/></svg>Play</button>
   <button data-v="tutor"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 01-8 8H5l-2 2V12a9 9 0 0118 0z"/></svg>Coach</button>
 </nav>
 
@@ -484,6 +537,164 @@ const QUIZ=[
 {p:4,q:'Two mock scores: 68% and 71%. You should:',o:['Book the exam - close enough','Loop weak areas via the phase modules until two runs clear 80%','Memorise dumps','Retake immediately until lucky'],a:1,x:'The 80%-twice gate exists because exam-day variance is real and dumps teach you nothing you can use in the war room.'}
 ];
 
+/* ---------------- DATA: arcade - rapid fire statements (t:true/false) ---------------- */
+const RAPID=[
+ {p:0,s:'A HANA restart loses committed transactions.',t:false,x:'Savepoints + redo log replay recover everything committed.'},
+ {p:0,s:'New tables land in the column store by default.',t:true,x:'Column store is the default and the point of HANA.'},
+ {p:0,s:'tempdb has a direct HANA equivalent.',t:false,x:'Intermediates live in statement memory - no shared temp database.'},
+ {p:0,s:'M_* views are HANA\'s answer to sys.dm_* DMVs.',t:true,x:'M_CONNECTIONS, M_SERVICE_MEMORY, M_EXPENSIVE_STATEMENTS...'},
+ {p:0,s:'SQLScript plays the role of T-SQL.',t:true,x:'Procedures, functions, table variables - the HANA dialect.'},
+ {p:0,s:'HANA Studio is the current flagship admin tool.',t:false,x:'Cockpit + Database Explorer now; Studio is legacy.'},
+ {p:0,s:'log_mode=overwrite still allows point-in-time recovery.',t:false,x:'Segments recycle without log backups - SIMPLE model, no PITR.'},
+ {p:0,s:'Classic on-prem HANA ships a built-in SQL Agent equivalent.',t:false,x:'Scheduling is cron + hdbsql or an external scheduler.'},
+ {p:1,s:'Savepoints run every 5 minutes by default.',t:true,x:'300 seconds; crash recovery = last savepoint + redo replay.'},
+ {p:1,s:'The delta store is read-optimized.',t:false,x:'Delta is write-optimized; the merge folds it into the read-optimized main.'},
+ {p:1,s:'Dictionary encoding is the core column-store compression.',t:true,x:'Distinct values stored once + small integer references.'},
+ {p:1,s:'Resident memory above used memory usually means a leak.',t:false,x:'HANA pools freed memory - resident > used is normal.'},
+ {p:1,s:'Column tables load fully into memory at startup.',t:false,x:'Columns load lazily on demand; row store loads at startup.'},
+ {p:1,s:'Frequent entries in M_CS_UNLOADS signal memory pressure.',t:true,x:'LRU eviction of columns is the early-warning siren.'},
+ {p:1,s:'NSE keeps warm data disk-backed via a buffer cache.',t:true,x:'Page-loadable columns/partitions - the most SQL-Server-like corner of HANA.'},
+ {p:1,s:'SYSTEMDB is where shared application data lives.',t:false,x:'SYSTEMDB is management-only; app data lives in tenants.'},
+ {p:1,s:'indexserver is the service that executes your SQL.',t:true,x:'nameserver keeps topology; indexserver does the work.'},
+ {p:1,s:'Table data should stay under about half the allocation limit.',t:true,x:'The other half is working memory for intermediates and merges.'},
+ {p:2,s:'Failed log backups will eventually block all writes.',t:true,x:'Log-full = write freeze. Watch the backup destination.'},
+ {p:2,s:'The backup catalog is optional for a clean recovery.',t:false,x:'Recovery planning reads the catalog - protect it.'},
+ {p:2,s:'ASYNC replication can lose committed transactions on takeover.',t:true,x:'It acknowledges before the secondary persists - an RPO>0 choice.'},
+ {p:2,s:'After takeover, the old primary rejoins automatically.',t:false,x:'It must be re-registered as the new secondary and resynced.'},
+ {p:2,s:'A read-enabled HSR secondary uses logreplay_readaccess.',t:true,x:'Active/Active: continuous replay plus read access.'},
+ {p:2,s:'CHECK_TABLE_CONSISTENCY is the DBCC CHECKDB moment.',t:true,x:'Schedule it; results land in tables.'},
+ {p:2,s:'You can recover one tenant while the others keep running.',t:true,x:'Tenant-level recovery, driven from SYSTEMDB.'},
+ {p:2,s:'Best practice: grant privileges directly to users.',t:false,x:'Privileges into roles, roles to users - auditable and revocable.'},
+ {p:2,s:'hdblcm drives installs, updates and host changes.',t:true,x:'The lifecycle manager behind every patch window.'},
+ {p:2,s:'Restarting indexserver is a solid first move in an alert storm.',t:false,x:'Triage alerts + trace files first; restarts destroy evidence.'},
+ {p:3,s:'You can SSH into a HANA Cloud host.',t:false,x:'No OS access by design - SAP runs the machinery.'},
+ {p:3,s:'DBADMIN replaces SYSTEM in HANA Cloud.',t:true,x:'Narrower, cloud-shaped privilege set.'},
+ {p:3,s:'HANA Cloud backups need a backint agent you configure.',t:false,x:'Backups are automatic; you monitor recovery points and run recoveries.'},
+ {p:3,s:'Scaling an instance is self-service in HANA Cloud Central.',t:true,x:'Pick new compute/storage and apply - minutes, not procurement.'},
+ {p:3,s:'You can skip SAP\'s upgrade windows indefinitely.',t:false,x:'You influence windows, but forced currency is the deal.'},
+ {p:3,s:'The free trial instance stops itself nightly.',t:true,x:'Restart it each study day; idle a month and it is deleted.'},
+ {p:3,s:'Cloud Connector + SDA is the usual route to on-prem sources.',t:true,x:'Your linked-server instincts, tunneled securely.'},
+ {p:3,s:'Parameter changes in HANA Cloud mean editing global.ini.',t:false,x:'A curated allowlist via SQL or Central - no ini spelunking.'}
+];
+
+/* ---------------- DATA: arcade - ops missions (q: 2=best 1=ok 0=bad) ---------------- */
+const MISSIONS=[
+{id:'m1',ph:2,t:'Log Full at 2 A.M.',i:'\u{1F525}',
+ intro:'Pager goes off. Tenant PRD: "Log volume 91% and climbing. Automatic log backups failing for 6 hours." Users are asleep - for now.',
+ steps:[
+  {s:'First move?',o:[
+    {t:'Restart the indexserver - clears most things',q:0,f:'Restart destroys evidence, replays a big log, and the log keeps filling. The 2 a.m. classic mistake.'},
+    {t:'Check the alert detail, the backup catalog and the log backup destination',q:2,f:'Triage before action. Six hours of failures almost always means the destination, not HANA.'},
+    {t:'Trigger HSR takeover to the secondary',q:0,f:'The secondary ships the same log problem - and now you own a takeover at 2 a.m. for nothing.'}]},
+  {s:'The NFS share for log backups is 100% full. Now?',o:[
+    {t:'Set log_mode=overwrite so segments recycle',q:0,f:'That silently kills point-in-time recovery for PRD. Never as a quick fix.'},
+    {t:'Delete the oldest files in the share to make room',q:1,f:'It works, but deleting backups without checking retention and the catalog is how restores die later. Half credit.'},
+    {t:'Free space per retention policy, checked against the backup catalog first',q:2,f:'Space returns, the chain stays intact, and the catalog still matches reality.'}]},
+  {s:'Space is free. Log backups resume automatically. Before closing the page:',o:[
+    {t:'Verify new log backups in the catalog and watch the log volume drain',q:2,f:'Confirm recovery of the system, not just the symptom. Segments should start reclaiming.'},
+    {t:'Close the incident - alerting will catch anything else',q:0,f:'If segments do not reclaim, you are back here in 3 hours with a full log and frozen writes.'},
+    {t:'Take an immediate complete data backup',q:1,f:'Not wrong - but verify the log chain is flowing first. Order matters.'}]},
+  {s:'Morning postmortem. Your one structural fix:',o:[
+    {t:'Bigger log volume',q:1,f:'Buys hours, fixes nothing. The destination filled up, not the volume sizing.'},
+    {t:'Alert on backup-destination free space + enforce retention cleanup',q:2,f:'The failure was upstream of HANA. Monitor the destination like it is part of the database - because it is.'},
+    {t:'Move PRD to log_mode=overwrite permanently',q:0,f:'Trading point-in-time recovery for disk convenience on production. Career-limiting.'}]}
+ ]},
+{id:'m2',ph:2,t:'Takeover Drill',i:'⚡',
+ intro:'Datacenter A loses power. PRD primary is dark. The HSR secondary in datacenter B (SYNC, logreplay) is healthy. The app is down and the bridge call is filling up.',
+ steps:[
+  {s:'Your call?',o:[
+    {t:'Wait for datacenter A - a takeover adds risk',q:0,f:'With a healthy SYNC secondary, waiting is the risky choice. This is exactly what HSR is for.'},
+    {t:'Run takeover on the secondary',q:2,f:'SYNC mode means RPO 0 - every committed transaction is there. Take over and get the business back.'},
+    {t:'Start restoring last night\'s backup onto a third host',q:0,f:'Hours of restore + log replay while a current, consistent copy sits idle in datacenter B.'}]},
+  {s:'Takeover completes but the app still cannot connect. Where do you look?',o:[
+    {t:'Client connectivity: virtual IP / DNS failover to the new primary',q:2,f:'The database side is done; clients still point at datacenter A. Connectivity is the usual missing half of a DR plan.'},
+    {t:'Take over back to the old primary',q:0,f:'It is powered off. And flapping direction mid-incident is how split-brain stories start.'},
+    {t:'Restart the new primary to clear connections',q:0,f:'Nothing is wrong with it. You would just extend the outage.'}]},
+  {s:'Datacenter A is back. The old primary host boots. It will now...',o:[
+    {t:'Rejoin as secondary automatically',q:0,f:'Takeover is one-way. An old primary never silently rejoins - by design.'},
+    {t:'Need to be re-registered as the new secondary and resynced',q:2,f:'Deliberate re-register, then resync. Until then you are running without DR - say so on the bridge call.'},
+    {t:'Need a full reinstall before it can replicate again',q:0,f:'No reinstall needed - registration and resync handle it.'}]},
+  {s:'The CIO asks: "How much data did we lose?"',o:[
+    {t:'"Up to 15 minutes - whatever was in the log."',q:0,f:'That is an ASYNC answer. You ran SYNC.'},
+    {t:'"Zero. SYNC replication - commits were acknowledged by both sites."',q:2,f:'The RPO-0 promise, kept. This sentence is why the SYNC latency tax was worth paying.'},
+    {t:'"We will know after consistency checks."',q:1,f:'Cautious but underselling it: SYNC gives you the zero-loss answer now. Run the checks anyway.'}]}
+ ]},
+{id:'m3',ph:1,t:'The Memory Squeeze',i:'\u{1F9E0}',
+ intro:'Monday 9 a.m.: "Everything is slow." Overnight ETL grew last month. First dashboards of the day crawl, then recover. It happens again Tuesday.',
+ steps:[
+  {s:'Where do you look first?',o:[
+    {t:'M_CS_UNLOADS - were columns evicted overnight?',q:2,f:'Slow-then-fine mornings are the LRU-unload signature: evicted overnight, reloaded lazily at 9 a.m.'},
+    {t:'Restart HANA nightly as a precaution',q:0,f:'A restart empties memory - you would make every morning the slow morning.'},
+    {t:'Ask the network team to check latency',q:0,f:'The pattern (first query slow, repeat fast) points at column reloads, not the network.'}]},
+  {s:'Heavy unloads confirmed. Who is eating the memory?',o:[
+    {t:'M_CS_TABLES ordered by memory size',q:2,f:'Top tables by in-memory size tell the story - your DMV reflex, retargeted.'},
+    {t:'OS top on the host',q:1,f:'Shows HANA is big - which you knew. Table-level answers live in the M_ views.'},
+    {t:'The audit log',q:0,f:'Audit tracks who did what, not what is resident in memory.'}]},
+  {s:'A 5-year order-history table is the whale. Reads touch only the last 90 days.',o:[
+    {t:'Range-partition by month, mark old partitions page-loadable (NSE)',q:2,f:'Warm data moves to the disk-backed buffer cache; hot partitions stay in RAM. Cost control without deleting anything.'},
+    {t:'Move the table to row store',q:0,f:'Row store lives fully in memory and loads at startup - you would make it worse.'},
+    {t:'Archive-and-drop everything older than a year',q:1,f:'Solves memory, starts a business fight. NSE gets the win without the casualty.'}]},
+  {s:'Guardrail so one workload cannot squeeze everyone again:',o:[
+    {t:'A workload class capping statement memory for the ETL user',q:2,f:'Your Resource Governor instinct, HANA edition: cap memory/threads per session class.'},
+    {t:'Double global_allocation_limit',q:0,f:'It is bounded by physical RAM - and uncapped workloads grow into whatever you give them.'},
+    {t:'Ban overnight ETL',q:0,f:'The business needs the ETL. Govern it, do not fight it.'}]}
+ ]},
+{id:'m4',ph:3,t:'First Week in the Cloud',i:'☁️',
+ intro:'Your first HANA Cloud production tenant goes live. Your on-prem muscle memory starts twitching immediately.',
+ steps:[
+  {s:'You want to check filesystem usage on the database host.',o:[
+    {t:'Request SSH access from SAP',q:0,f:'There is no SSH. No OS access, by design - that layer is SAP\'s problem now.'},
+    {t:'Check storage metrics in HANA Cloud Central',q:2,f:'Central is your fleet console: storage, memory, alerts, recovery points. The visibility survives even though the OS is gone.'},
+    {t:'Tunnel in through Cloud Connector',q:0,f:'Cloud Connector tunnels application/database traffic to on-prem - it is not a host backdoor.'}]},
+  {s:'Next job on your list: set up the backup schedule.',o:[
+    {t:'Configure backint against the corporate backup tool',q:0,f:'No backint in HANA Cloud. Backup execution is SAP-run.'},
+    {t:'There is no schedule to own - verify recovery points and rehearse a recovery instead',q:2,f:'The task disappeared; the judgement did not. Prove recoverability instead of running schedules.'},
+    {t:'cron + hdbsql from a jump host',q:1,f:'You could script around the platform - but you would be rebuilding what SAP already runs.'}]},
+  {s:'Month-end needs double the compute for 3 days.',o:[
+    {t:'Raise a sizing ticket with SAP and wait',q:0,f:'No ticket needed - this is self-service now.'},
+    {t:'Scale up in HANA Cloud Central, scale back down after',q:2,f:'Minutes in Central. Elastic sizing is the actual upside of losing the hardware.'},
+    {t:'Over-provision permanently to be safe',q:1,f:'Works, but you pay 27 idle days a month for a 3-day peak. On-prem thinking with a cloud invoice.'}]},
+  {s:'An auditor asks who the superuser is. You say:',o:[
+    {t:'"SYSTEM, deactivated after named admins were created."',q:1,f:'Right hygiene, wrong database - that is the on-prem answer.'},
+    {t:'"DBADMIN - and yes, same drill: named admins created, DBADMIN locked down."',q:2,f:'DBADMIN is HANA Cloud\'s SYSTEM. The disable-sa reflex transfers unchanged.'},
+    {t:'"root."',q:0,f:'There is no OS, so there is definitely no root. The auditor writes something down. It is not good.'}]}
+ ]}
+];
+
+/* ---------------- DATA: arcade - runbook chains ---------------- */
+const SEQS=[
+ {id:'s1',ph:1,t:'Crash recovery, in order',i:'\u{1F501}',steps:[
+   'Host crashes - power gone',
+   'Services restart; row store loads into memory',
+   'Data pages restored from the last savepoint',
+   'Redo log replayed from that savepoint forward',
+   'Uncommitted work rolled back; SQL port opens']},
+ {id:'s2',ph:2,t:'Point-in-time recovery',i:'⏪',steps:[
+   'Pick the recovery target time (just before the damage)',
+   'Read the backup catalog to plan the chain',
+   'Restore the last complete data backup before target',
+   'Replay log backups up to the target time',
+   'Verify data, then take a fresh complete backup']},
+ {id:'s3',ph:1,t:'Life of a write (delta merge)',i:'\u{1F4E5}',steps:[
+   'INSERT lands in the write-optimized delta store',
+   'Queries read main + delta combined',
+   'Delta grows; the auto merge decision fires',
+   'A new compressed main store is written',
+   'Delta store is emptied; memory settles']},
+ {id:'s4',ph:2,t:'HSR failback after takeover',i:'\u{1F504}',steps:[
+   'Secondary takes over - it is primary now',
+   'Clients repointed via virtual IP / DNS',
+   'Old primary re-registered as new secondary',
+   'Resync completes; replication is green',
+   'Planned takeover back, in a change window']},
+ {id:'s5',ph:2,t:'Post-install hardening',i:'\u{1F510}',steps:[
+   'Create named admin users for the team',
+   'Privileges into roles, roles to users',
+   'Map LDAP groups to roles for scale',
+   'Deactivate the SYSTEM user',
+   'Enable audit policies for privileged actions']}
+];
+
 /* ---------------- storage adapter (claude.ai artifact OR GitHub Pages) ---------------- */
 const store={
   async get(k){
@@ -502,7 +713,7 @@ const store={
 };
 
 /* ---------------- state ---------------- */
-let S={done:{},quiz:{},mock:{best:0,attempts:0},chat:[]};
+let S={done:{},quiz:{},mock:{best:0,attempts:0},chat:[],xp:0,games:{},xpMods:{}};
 let apiKey=null;
 let aiMode='unknown'; // 'proxy' (claude.ai) | 'key' | 'unknown'
 const $=id=>document.getElementById(id);
@@ -532,6 +743,8 @@ function renderTop(){
   $('stPhase').innerHTML='P'+cp+' &middot; '+PHASES[cp].name;
   $('stMods').textContent=done+' / '+total;
   $('stMock').textContent=S.mock.attempts?S.mock.best+'% best ('+S.mock.attempts+' runs)':'not attempted';
+  const xi=xpInfo();
+  $('stXP').textContent='LV '+xi.lv+' · '+xi.name+' · '+(S.xp||0)+' XP';
   const nm=nextModule();
   $('nextCta').textContent=nm?('Next: '+nm.t):'Path complete. Book the exam.';
   $('nextCta').onclick=()=>{ if(!nm)return; openPhase(nm.ph); document.querySelector('[data-ph="'+nm.ph+'"]').scrollIntoView({behavior:'smooth'}); };
@@ -634,6 +847,8 @@ function finishQuiz(){
   const pct=Math.round(100*Q.score/Q.list.length);
   if(Q.mode==='mock'){ S.mock.attempts++; if(pct>S.mock.best)S.mock.best=pct; }
   else { const rec=S.quiz[Q.mode]||{best:0,attempts:0}; rec.attempts++; if(pct>rec.best)rec.best=pct; S.quiz[Q.mode]=rec; }
+  const qxp=Q.mode==='mock'?Q.score*2:Q.score;
+  addXP(qxp);
   save();
   $('quizRun').style.display='none'; $('quizDone').style.display='block';
   $('doneLabel').textContent=Q.mode==='mock'?'Mock result':'Phase '+Q.mode+' result';
@@ -641,7 +856,234 @@ function finishQuiz(){
   $('doneNote').textContent=Q.mode==='mock'
     ? (pct>=80?'Clear. One more run at 80%+ and you book the real exam.':'Below the 80% gate. Check which phases the misses came from and reopen those modules.')
     : (pct>=80?'Solid. Move on - the mock will circle back here anyway.':'Rerun after revisiting the phase modules. Explanations above each miss tell you exactly where to look.');
+  $('doneNote').textContent+=' +'+qxp+' XP.';
   renderQuizHome(); renderTop();
+}
+
+/* ---------------- arcade engine ---------------- */
+let G={type:null,key:null,ctx:null};
+const LVLS=['Page Reader','Savepoint Scout','Delta Merger','Log Replayer','Memory Marshal','Takeover Tactician','HANA Admin'];
+function xpInfo(){const xp=S.xp||0,lv=Math.floor(xp/250);return{lv:lv+1,name:LVLS[Math.min(lv,LVLS.length-1)],into:xp%250};}
+function addXP(n){S.xp=(S.xp||0)+n;save();}
+function badges(){
+  const b=[],g=S.games||{};
+  if(g.rapid&&(g.rapid.bestStreak||0)>=10)b.push('\u{1F525} streak 10');
+  if(g.match&&g.match.bestTime&&g.match.bestTime<=45)b.push('⚡ sub-45 match');
+  if(g.missions&&Object.values(g.missions).some(m=>m.perfect))b.push('\u{1F396} clean mission');
+  if(Object.keys(g.seq||{}).length>=SEQS.length)b.push('\u{1F9E9} all chains');
+  if(S.mock.best>=80)b.push('\u{1F3C6} mock 80+');
+  return b;
+}
+function renderPlayHome(){
+  const t=xpInfo(),g=S.games||{};
+  $('xpLevel').textContent='LV '+t.lv+' · '+t.name;
+  $('xpVal').textContent=(S.xp||0)+' XP · '+(250-t.into)+' to next level';
+  $('xpFill').style.width=(t.into/2.5)+'%';
+  const bd=badges();
+  $('badgeRow').textContent=bd.length?bd.join('  '):'none yet';
+  let h='<button class="pcard" data-play="match"><span class="pi">\u{1F0CF}</span><span class="qt">Translate Rush</span>'
+    +'<span class="qs">Match SQL Server ↔ HANA'+(g.match&&g.match.bestTime?' · best '+g.match.bestTime+'s':'')+'</span></button>';
+  h+='<button class="pcard" data-play="rapid"><span class="pi">⏱</span><span class="qt">Rapid Fire</span>'
+    +'<span class="qs">10s true/false · streaks pay'+(g.rapid&&g.rapid.best?' · best '+g.rapid.best:'')+'</span></button>';
+  h+=MISSIONS.map(ms=>{const rec=(g.missions||{})[ms.id];
+    return '<button class="pcard mission" data-play="ms:'+ms.id+'"><span class="pi">'+ms.i+'</span><span class="qt">'+ms.t+'</span>'
+      +'<span class="qs">Ops mission · P'+ms.ph+(rec?' · best '+rec.best+'/'+(ms.steps.length*2):'')+'</span></button>';}).join('');
+  h+=SEQS.map(sq=>{const rec=(g.seq||{})[sq.id];
+    return '<button class="pcard" data-play="seq:'+sq.id+'"><span class="pi">'+sq.i+'</span><span class="qt">'+sq.t+'</span>'
+      +'<span class="qs">Order the steps · P'+sq.ph+(rec?(rec.perfect?' · clean':' · done'):'')+'</span></button>';}).join('');
+  $('playGrid').innerHTML=h;
+}
+function showPlayRun(html){$('playHome').style.display='none';$('playDone').style.display='none';
+  $('playRun').style.display='block';$('playRun').innerHTML=html;}
+function playDone(label,score,note){
+  clearPlayTimers();
+  $('playRun').style.display='none';$('playDone').style.display='block';
+  $('pDoneLabel').textContent=label;$('pDoneScore').textContent=score;$('pDoneNote').textContent=note;
+  renderPlayHome();renderTop();
+}
+function clearPlayTimers(){if(G.ctx&&G.ctx.timer){clearInterval(G.ctx.timer);G.ctx.timer=null;}}
+function backToArcade(){clearPlayTimers();G.type=null;
+  $('playRun').style.display='none';$('playDone').style.display='none';
+  $('playHome').style.display='block';renderPlayHome();}
+function launchGame(key){
+  G.key=key;
+  if(key==='match')startMatch();
+  else if(key==='rapid')startRapid();
+  else if(key.indexOf('ms:')===0)startMission(key.slice(3));
+  else if(key.indexOf('seq:')===0)startSeq(key.slice(4));
+}
+
+/* ----- game 1: Translate Rush (pair matching from MAP) ----- */
+function startMatch(){
+  const pool=MAP.filter(r=>!/^\(/.test(r[1])&&r[1].indexOf('Mostly')!==0&&r[0].length<=40&&r[1].length<=46);
+  const rows=shuffle(pool.slice()).slice(0,6);
+  const tiles=[];
+  rows.forEach((r,i)=>{tiles.push({k:i,side:0,txt:r[0]});tiles.push({k:i,side:1,txt:r[1]});});
+  G={type:'match',key:'match',ctx:{n:rows.length,tiles:shuffle(tiles),sel:-1,found:0,miss:0,t0:Date.now(),timer:null}};
+  showPlayRun('<div class="qbox"><div class="qprog"><span>Match the pairs</span><span id="mTime">0s</span></div>'
+    +'<div class="tilegrid">'+G.ctx.tiles.map((t,i)=>'<button class="tile" data-tile="'+i+'">'+esc(t.txt)+'</button>').join('')
+    +'</div><div class="qnav"><button class="btn ghost" id="pQuit">Quit</button></div></div>');
+  G.ctx.timer=setInterval(()=>{const e=$('mTime');if(e)e.textContent=Math.floor((Date.now()-G.ctx.t0)/1000)+'s';},500);
+}
+function tapTile(i){
+  const c=G.ctx,el=q=>document.querySelector('[data-tile="'+q+'"]');
+  const t=c.tiles[i],e=el(i);
+  if(c.sel===i){e.classList.remove('sel');c.sel=-1;return;}
+  if(c.sel<0){c.sel=i;e.classList.add('sel');return;}
+  const p=c.tiles[c.sel],pe=el(c.sel);
+  pe.classList.remove('sel');
+  if(p.k===t.k&&p.side!==t.side){
+    e.classList.add('ok');pe.classList.add('ok');c.sel=-1;c.found++;
+    if(c.found===c.n){
+      const secs=Math.floor((Date.now()-c.t0)/1000);
+      const xp=Math.max(10,60-secs-3*c.miss);
+      const g=S.games=S.games||{};g.match=g.match||{};
+      if(!g.match.bestTime||secs<g.match.bestTime)g.match.bestTime=secs;
+      addXP(xp);
+      playDone('Translate Rush',secs+'s',c.n+' pairs, '+c.miss+' misses. +'+xp+' XP.'+(secs<=45?' Badge pace.':''));
+    }
+  }else{
+    e.classList.add('no');pe.classList.add('no');c.sel=-1;c.miss++;
+    setTimeout(()=>{e.classList.remove('no');pe.classList.remove('no');},350);
+  }
+}
+
+/* ----- game 2: Rapid Fire (timed true/false, streak multiplier) ----- */
+function startRapid(){
+  G={type:'rapid',key:'rapid',ctx:{list:shuffle(RAPID.slice()).slice(0,10),i:0,score:0,streak:0,bestStreak:0,timer:null,left:10}};
+  showPlayRun('<div class="qbox"><div class="qprog"><span id="rCount"></span><span id="rTimer" class="qtimer"></span></div>'
+    +'<div class="qq" id="rText"></div>'
+    +'<div class="bigbtns"><button class="tf" data-tf="1">TRUE</button><button class="tf" data-tf="0">FALSE</button></div>'
+    +'<div class="expl" id="rExpl" style="display:none"></div>'
+    +'<div class="qnav"><button class="btn ghost" id="pQuit">Quit</button><button class="btn gold" id="rNext" style="display:none">Next</button></div></div>');
+  showRapidQ();
+}
+function showRapidQ(){
+  const c=G.ctx,q=c.list[c.i];
+  $('rCount').textContent='Q '+(c.i+1)+'/'+c.list.length+' · streak '+c.streak+(c.streak>=3?' \u{1F525}':'');
+  $('rText').textContent=q.s;
+  $('rExpl').style.display='none';$('rNext').style.display='none';
+  document.querySelectorAll('.tf').forEach(b=>{b.disabled=false;b.classList.remove('right','wrong');});
+  c.left=10;$('rTimer').textContent='10s';$('rTimer').classList.remove('low');
+  clearInterval(c.timer);
+  c.timer=setInterval(()=>{
+    c.left--;$('rTimer').textContent=c.left+'s';
+    if(c.left<=3)$('rTimer').classList.add('low');
+    if(c.left<=0){clearInterval(c.timer);rapidAnswer(-1);}
+  },1000);
+}
+function rapidAnswer(v){
+  const c=G.ctx,q=c.list[c.i];
+  clearInterval(c.timer);
+  const btns=document.querySelectorAll('.tf');
+  if(!btns.length||btns[0].disabled)return;
+  btns.forEach(b=>b.disabled=true);
+  const correct=v!==-1&&((v===1)===q.t);
+  const rightBtn=q.t?btns[0]:btns[1];
+  rightBtn.classList.add('right');
+  if(correct){
+    c.streak++;c.bestStreak=Math.max(c.bestStreak,c.streak);
+    c.score+=10+2*(c.streak-1);
+    setTimeout(nextRapid,650);
+  }else{
+    c.streak=0;
+    if(v!==-1)btns[v===1?0:1].classList.add('wrong');
+    $('rExpl').textContent=(v===-1?'Time. ':'')+q.x;$('rExpl').style.display='block';
+    $('rNext').style.display='block';
+  }
+}
+function nextRapid(){
+  if(G.type!=='rapid')return;
+  const c=G.ctx;c.i++;
+  if(c.i<c.list.length){showRapidQ();return;}
+  const g=S.games=S.games||{};g.rapid=g.rapid||{};
+  if(c.score>(g.rapid.best||0))g.rapid.best=c.score;
+  g.rapid.bestStreak=Math.max(g.rapid.bestStreak||0,c.bestStreak);
+  addXP(c.score);
+  playDone('Rapid Fire',c.score+' pts','Best streak '+c.bestStreak+'. +'+c.score+' XP.'+(c.bestStreak>=10?' \u{1F525} Streak badge earned.':''));
+}
+
+/* ----- game 3: Ops Missions (branching incident scenarios) ----- */
+function startMission(id){
+  const ms=MISSIONS.find(m=>m.id===id);if(!ms)return;
+  G={type:'mission',key:'ms:'+id,ctx:{ms,i:-1,pts:0,timer:null}};
+  showPlayRun('<div class="qbox"><div class="qprog"><span>'+ms.i+' '+esc(ms.t)+'</span><span id="msPts"></span></div>'
+    +'<div class="qq" id="msText"></div><div id="msOpts"></div>'
+    +'<div class="expl" id="msExpl" style="display:none"></div>'
+    +'<div class="qnav"><button class="btn ghost" id="pQuit">Abort</button><button class="btn gold" id="msNext">Begin</button></div></div>');
+  $('msText').textContent=ms.intro;
+  $('msPts').textContent='briefing';
+}
+function nextMissionStep(){
+  const c=G.ctx,ms=c.ms;c.i++;
+  if(c.i>=ms.steps.length){
+    const max=ms.steps.length*2;
+    const g=S.games=S.games||{};g.missions=g.missions||{};
+    const rec=g.missions[ms.id]||{best:0,runs:0};
+    const first=!rec.runs;rec.runs++;
+    if(c.pts>rec.best)rec.best=c.pts;
+    if(c.pts===max)rec.perfect=true;
+    g.missions[ms.id]=rec;
+    const xp=(first?20:0)+c.pts*10;
+    addXP(xp);
+    const verdict=c.pts===max?'Clean run. The runbook writes itself.'
+      :c.pts>=max*0.6?'Survived. Each feedback line on a miss is the lesson - replay for the clean run.'
+      :'Rough night. Replay it; production would not grade on a curve.';
+    playDone(ms.t,c.pts+' / '+max,verdict+' +'+xp+' XP.');
+    return;
+  }
+  const st=ms.steps[c.i];
+  $('msPts').textContent='step '+(c.i+1)+'/'+ms.steps.length+' · '+c.pts+' pts';
+  $('msText').textContent=st.s;
+  $('msOpts').innerHTML=shuffle(st.o.map((o,j)=>j)).map(j=>'<button class="opt" data-ms="'+j+'">'+esc(st.o[j].t)+'</button>').join('');
+  $('msExpl').style.display='none';
+  $('msNext').style.display='none';
+}
+function missionChoose(j){
+  const c=G.ctx,st=c.ms.steps[c.i];
+  if(c.i<0||$('msNext').style.display!=='none')return;
+  const o=st.o[j];c.pts+=o.q;
+  document.querySelectorAll('[data-ms]').forEach(b=>{
+    const k=+b.dataset.ms;b.disabled=true;
+    if(k===j)b.classList.add(o.q===2?'right':o.q===1?'sel':'wrong');
+    else if(st.o[k].q===2&&o.q!==2)b.classList.add('right');
+  });
+  $('msExpl').textContent=o.f;$('msExpl').style.display='block';
+  $('msPts').textContent='step '+(c.i+1)+'/'+c.ms.steps.length+' · '+c.pts+' pts';
+  $('msNext').style.display='block';
+  $('msNext').textContent=c.i+1<c.ms.steps.length?'Continue':'Debrief';
+}
+
+/* ----- game 4: Chain Builder (order the runbook) ----- */
+function startSeq(id){
+  const sq=SEQS.find(s=>s.id===id);if(!sq)return;
+  G={type:'seq',key:'seq:'+id,ctx:{sq,pos:0,miss:0,timer:null}};
+  showPlayRun('<div class="qbox"><div class="qprog"><span>'+sq.i+' '+esc(sq.t)+'</span><span id="sqMiss">0 misses</span></div>'
+    +'<p class="sub" style="margin-bottom:10px">Tap the steps in the order they happen.</p>'
+    +'<div id="seqDone"></div><div id="seqPool">'
+    +shuffle(sq.steps.map((s,i)=>i)).map(i=>'<button class="opt" data-seq="'+i+'">'+esc(sq.steps[i])+'</button>').join('')
+    +'</div><div class="qnav"><button class="btn ghost" id="pQuit">Quit</button></div></div>');
+}
+function tapSeq(i){
+  const c=G.ctx;
+  const btn=document.querySelector('[data-seq="'+i+'"]');
+  if(i===c.pos){
+    btn.disabled=true;
+    btn.innerHTML='<span style="color:var(--ok);font-family:var(--mono);font-size:.7rem">'+(c.pos+1)+'.</span> '+esc(c.sq.steps[i]);
+    $('seqDone').appendChild(btn);
+    c.pos++;
+    if(c.pos===c.sq.steps.length){
+      const xp=Math.max(10,40-10*c.miss);
+      const g=S.games=S.games||{};g.seq=g.seq||{};
+      const rec=g.seq[c.sq.id]||{};rec.done=true;if(c.miss===0)rec.perfect=true;g.seq[c.sq.id]=rec;
+      addXP(xp);
+      playDone(c.sq.t,c.miss===0?'Flawless':c.miss+' misses','Chain locked in. +'+xp+' XP.'+(c.miss===0?'':' Replay for the clean run.'));
+    }
+  }else{
+    btn.classList.add('no');c.miss++;
+    $('sqMiss').textContent=c.miss+' misses';
+    setTimeout(()=>btn.classList.remove('no'),350);
+  }
 }
 
 /* ---------------- Claude coach ---------------- */
@@ -701,6 +1143,7 @@ async function ask(text){
 document.addEventListener('click',async ev=>{
   const t=ev.target.closest('button,a'); if(!t)return;
   if(t.dataset.v){ // nav
+    if(G.type&&t.dataset.v!=='play')backToArcade(); // leaving mid-game quits it
     document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
     $('view-'+t.dataset.v).classList.add('on');
     document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('on',b===t));
@@ -710,8 +1153,18 @@ document.addEventListener('click',async ev=>{
   }
   if(t.dataset.toggle!==undefined){ S._open=(S._open==+t.dataset.toggle)?null:+t.dataset.toggle; renderPhases(); return; }
   if(t.dataset.chk){ const id=t.dataset.chk; S.done[id]=!S.done[id]; if(!S.done[id])delete S.done[id];
+    else { S.xpMods=S.xpMods||{}; if(!S.xpMods[id]){S.xpMods[id]=1;addXP(15);} }
     save(); renderPhases(); renderTop(); return; }
   if(t.dataset.quiz!==undefined){ startQuiz(t.dataset.quiz==='mock'?'mock':+t.dataset.quiz); return; }
+  if(t.dataset.play){ launchGame(t.dataset.play); return; }
+  if(t.dataset.tile!==undefined){ tapTile(+t.dataset.tile); return; }
+  if(t.dataset.tf!==undefined){ rapidAnswer(+t.dataset.tf); return; }
+  if(t.dataset.ms!==undefined){ missionChoose(+t.dataset.ms); return; }
+  if(t.dataset.seq!==undefined){ tapSeq(+t.dataset.seq); return; }
+  if(t.id==='rNext'){ nextRapid(); return; }
+  if(t.id==='msNext'){ nextMissionStep(); return; }
+  if(t.id==='pQuit'||t.id==='pBack'){ backToArcade(); return; }
+  if(t.id==='pRetry'){ $('playDone').style.display='none'; launchGame(G.key); return; }
   if(t.dataset.opt!==undefined){ answer(+t.dataset.opt); return; }
   if(t.id==='qNext'){ Q.i++; if(Q.i<Q.list.length)showQ(); else finishQuiz(); return; }
   if(t.id==='qQuit'){ clearInterval(Q.timer); $('quizRun').style.display='none'; $('quizHome').style.display='block'; return; }
@@ -728,8 +1181,8 @@ document.addEventListener('click',async ev=>{
   if(t.id==='chatSend'){ const v=$('chatInput').value.trim(); if(v){$('chatInput').value=''; ask(v);} return; }
   if(t.id==='keySave'){ const v=$('keyInput').value.trim(); if(v){apiKey=v;aiMode='key';await store.set('glh-key',v);
     $('keyCard').style.display='none'; pushMsg('assistant','Key saved in this browser. Ask away.');} return; }
-  if(t.id==='resetBtn'){ if(confirm('Wipe all progress, quiz scores and chat?')){S={done:{},quiz:{},mock:{best:0,attempts:0},chat:[]};
-    await store.set('glh-v1',S); renderPhases();renderTop();renderQuizHome();renderChat();} return; }
+  if(t.id==='resetBtn'){ if(confirm('Wipe all progress, quiz scores, XP and chat?')){S={done:{},quiz:{},mock:{best:0,attempts:0},chat:[],xp:0,games:{},xpMods:{}};
+    await store.set('glh-v1',S); renderPhases();renderTop();renderQuizHome();renderPlayHome();renderChat();} return; }
   if(t.classList.contains('chip')){ ask(t.textContent); return; }
 });
 $('chatInput')&&$('chatInput').addEventListener('keydown',e=>{ if(e.key==='Enter'){const v=e.target.value.trim(); if(v){e.target.value=''; ask(v);}} });
@@ -743,7 +1196,7 @@ $('chips').innerHTML=CHIPS.map(c=>'<button class="chip">'+esc(c)+'</button>').jo
 (async function(){
   await loadState();
   if(S._open===undefined)S._open=currentPhase();
-  renderPhases(); renderTop(); renderMap(''); renderQuizHome(); renderChat();
+  renderPhases(); renderTop(); renderMap(''); renderQuizHome(); renderPlayHome(); renderChat();
 })();
 </script>
 </body>
