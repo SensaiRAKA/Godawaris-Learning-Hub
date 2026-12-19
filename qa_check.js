@@ -102,6 +102,72 @@ D.QUIZ.forEach((q, idx) => {
 });
 qErrs.length === 0 ? pass('QUIZ valid, 0 duplicates, answer balance=' + JSON.stringify(dist)) : fail('Quiz issues: ' + qErrs.join('; '));
 
+// 6b. Answer giveaway patterns (option length and wording tells)
+// Hard fails (QUIZ):
+//   - any item whose correct option is more than MAX_LEN_RATIO x its longest distractor
+//   - correct option strictly longest in more than MAX_EXTREME_RATE of items
+//   - correct option strictly shortest in more than MAX_EXTREME_RATE of items
+// Warnings (all MCQ sets): absolute-word skew and stem-word overlap.
+// Chance level for "strictly longest" with 4 options is ~25%.
+const MAX_LEN_RATIO = 1.5;
+const MAX_EXTREME_RATE = 0.35;
+const ABS_WORDS = /\b(always|never|only|all|every|completely|automatically|cannot|must)\b/i;
+const STOP = new Set(('the a an of to in and or for on is are be by with what which does do how why ' +
+  'when where that this from as at it its your you into than then sap hana').split(' '));
+const contentWords = t => new Set((t.toLowerCase().match(/[a-z0-9_]{3,}/g) || []).filter(w => !STOP.has(w)));
+
+function giveawayStats(items) {
+  // items: [{label, stem, opts, a}]
+  const s = { n: 0, longest: 0, shortest: 0, outliers: [], absC: 0, absD: 0, stemTop: 0 };
+  for (const it of items) {
+    if (!Array.isArray(it.opts) || it.opts.length < 2 || it.a < 0 || it.a >= it.opts.length) continue;
+    s.n++;
+    const L = it.opts.map(o => o.length);
+    const dL = L.filter((_, i) => i !== it.a);
+    const maxD = Math.max(...dL);
+    const minD = Math.min(...dL);
+    if (L[it.a] > maxD) s.longest++;
+    if (L[it.a] < minD) s.shortest++;
+    const ratio = L[it.a] / maxD;
+    if (ratio > MAX_LEN_RATIO) s.outliers.push(it.label + ' (' + ratio.toFixed(2) + 'x)');
+    if (ABS_WORDS.test(it.opts[it.a])) s.absC++;
+    s.absD += it.opts.filter((o, i) => i !== it.a && ABS_WORDS.test(o)).length / dL.length;
+    if (it.stem) {
+      const sw = contentWords(it.stem);
+      const ov = it.opts.map(o => [...contentWords(o)].filter(w => sw.has(w)).length);
+      if (ov[it.a] > Math.max(...ov.filter((_, i) => i !== it.a))) s.stemTop++;
+    }
+  }
+  return s;
+}
+const pct = (x, n) => (n ? (100 * x / n).toFixed(1) : '0.0') + '%';
+
+function reportGiveaways(name, items, hard) {
+  const s = giveawayStats(items);
+  const errs = [];
+  if (s.outliers.length) errs.push(s.outliers.length + ' item(s) with correct option > ' + MAX_LEN_RATIO + 'x longest distractor: ' +
+    s.outliers.slice(0, 8).join(', ') + (s.outliers.length > 8 ? ', ...' : ''));
+  if (s.longest / s.n > MAX_EXTREME_RATE) errs.push('correct option strictly longest in ' + s.longest + '/' + s.n + ' (' + pct(s.longest, s.n) + ')');
+  if (s.shortest / s.n > MAX_EXTREME_RATE) errs.push('correct option strictly shortest in ' + s.shortest + '/' + s.n + ' (' + pct(s.shortest, s.n) + ')');
+  const summary = name + ' giveaway check: longest=' + pct(s.longest, s.n) + ', shortest=' + pct(s.shortest, s.n) +
+    ', length outliers=' + s.outliers.length + ' (n=' + s.n + ')';
+  if (errs.length === 0) pass(summary);
+  else if (hard) fail(name + ' answer giveaways: ' + errs.join('; '));
+  else console.log('[WARN] ' + name + ' answer giveaways: ' + errs.join('; '));
+  // Soft signals: distractors far more likely than the answer to use absolute words, or the
+  // answer echoing the question stem more than every distractor does.
+  const absRateC = s.absC / s.n, absRateD = s.absD / s.n;
+  if (absRateD > 0.15 && absRateD > 2 * absRateC) console.log('[WARN] ' + name + ' absolute-word skew: ' +
+    pct(s.absD, s.n) + ' of distractors vs ' + pct(s.absC, s.n) + ' of answers use always/never/only/all/...');
+  if (s.stemTop / s.n > 0.35) console.log('[WARN] ' + name + ' stem echo: answer shares the most question words in ' + pct(s.stemTop, s.n));
+}
+
+reportGiveaways('QUIZ', D.QUIZ.map((q, i) => ({ label: 'QUIZ[' + i + ']', stem: q.q, opts: q.o, a: q.a })), true);
+// DETECT root-cause and fix pickers have not been rewritten yet; report without failing.
+// Flip the third argument to true once their distractors are fixed.
+reportGiveaways('DETECT root cause', D.DETECT.map(d => ({ label: d.id, stem: d.symptom, opts: d.opts, a: d.a })), false);
+reportGiveaways('DETECT fix', D.DETECT.map(d => ({ label: d.id + '.fix', stem: d.symptom, opts: d.fix, a: d.fa })), false);
+
 // 7. Banned terms
 const BANNED = [
   'sql server','mssql','sybase','ssms','tempdb','alwayson','always on',
