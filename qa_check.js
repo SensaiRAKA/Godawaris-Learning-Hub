@@ -44,8 +44,35 @@ const dataEnd = script.indexOf('/* ---------------- storage adapter');
 if (dataEnd < 0) { fail('Storage adapter marker not found'); process.exit(1); }
 const dataCode = script.slice(0, dataEnd);
 const ctx = vm.createContext({});
-vm.runInContext(dataCode + '\nthis.__OUT={STAGES,TOPICS,IQ,QUIZ,INCIDENTS,CONSOLE,DRILL,DETECT,RAPID,SEQS};', ctx);
+vm.runInContext(dataCode + '\nthis.__OUT={STAGES,TOPICS,IQ,QUIZ,INCIDENTS,CONSOLE,DRILL,DETECT,RAPID,SEQS};this.__PR=(typeof PRACTICE!=="undefined")?{PRACTICE,SBX_MISSIONS}:null;', ctx);
 const D = ctx.__OUT;
+
+// 3b. Practice links point at real labs, console tasks, incidents and missions
+if (ctx.__PR) {
+  const { PRACTICE, SBX_MISSIONS } = ctx.__PR;
+  const labIds = (script.match(/\{id:'(lab_[a-z]+)'/g) || []).map(x => x.slice(5, -1));
+  const bad = [];
+  for (const t of D.TOPICS) if (!PRACTICE[t.id]) bad.push('no PRACTICE entry for ' + t.id);
+  for (const [tid, p] of Object.entries(PRACTICE)) {
+    if (!D.TOPICS.find(t => t.id === tid)) bad.push('unknown topic ' + tid);
+    (p.labs || []).forEach(id => labIds.includes(id) || bad.push(tid + ': unknown lab ' + id));
+    (p.cli || []).forEach(id => D.CONSOLE.find(c => c.id === id) || bad.push(tid + ': unknown console task ' + id));
+    (p.inc || []).forEach(id => D.INCIDENTS.find(c => c.id === id) || bad.push(tid + ': unknown incident ' + id));
+  }
+  for (const [tid, m] of Object.entries(SBX_MISSIONS)) {
+    if (!D.TOPICS.find(t => t.id === tid)) bad.push('mission for unknown topic ' + tid);
+    for (const k of ['t', 'brief', 'views', 'snippets', 'steps', 'take']) if (!m[k]) bad.push(tid + ': mission missing ' + k);
+    const ids = new Set();
+    (m.steps || []).forEach(s => {
+      if (!s.id || !s.do || !s.hint || !s.need) bad.push(tid + ': step missing id/do/hint/need');
+      if (ids.has(s.id)) bad.push(tid + ': duplicate step ' + s.id); ids.add(s.id);
+      if (/^q:/.test(s.need || '') && !(m.views || {})[s.need.slice(2)]) bad.push(tid + '.' + s.id + ': needs a query on missing view ' + s.need.slice(2));
+      if (s.ask && !(s.ask.a >= 0 && s.ask.a < s.ask.o.length)) bad.push(tid + '.' + s.id + ': ask answer out of range');
+      if (s.ask && !s.ask.x) bad.push(tid + '.' + s.id + ': ask without explanation');
+    });
+  }
+  bad.length ? fail('Practice map: ' + bad.join('; ')) : pass('Practice map: 40 topics linked, ' + Object.keys(SBX_MISSIONS).length + ' sandbox mission(s), all ids resolve');
+}
 
 console.log('Counts:', Object.fromEntries(Object.entries(D).map(([k,v]) => [k, v.length])));
 

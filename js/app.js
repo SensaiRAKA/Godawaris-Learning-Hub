@@ -514,6 +514,25 @@ function chkHtml(c){
   return '<div class="chk-box"><div><b>Predict first:</b> '+esc(c.q)+'</div>'
     +'<button class="btn ghost sm" data-chkreveal="1">Reveal</button><div class="chk-ans">'+esc(c.a)+'</div></div>';
 }
+/* ---------- hands-on links from a topic ---------- */
+function practiceOf(t){const p=Object.assign({labs:[],cli:[],inc:[]},(typeof PRACTICE!=='undefined'&&PRACTICE[t.id])||{});p.sbx=typeof SBX_MISSIONS!=='undefined'&&!!SBX_MISSIONS[t.id];return p;}
+function practiceCta(t){
+  const p=practiceOf(t);
+  if(p.sbx) return '<button class="btn gold full practice-cta" data-sbxopen="'+t.id+'">Try it hands-on: open the HANA sandbox &rarr;</button>';
+  if(p.labs.length||p.cli.length||p.inc.length) return '<button class="btn petrol full practice-cta" data-gopractice="1">Practice this hands-on &rarr;</button>';
+  return '';
+}
+function practiceSec(t,sec,N){
+  const p=practiceOf(t);
+  if(!p.sbx&&!p.labs.length&&!p.cli.length&&!p.inc.length) return '';
+  const row=(kind,title,sub,attr,done)=>'<button class="prac-item" '+attr+'><span class="prac-k">'+kind+'</span><span class="prac-t">'+esc(title)+(done?' <span class="prac-done">DONE</span>':'')+'</span>'+(sub?'<span class="prac-s">'+esc(sub)+'</span>':'')+'</button>';
+  let h='';
+  if(p.sbx){const m=SBX_MISSIONS[t.id];const pr=(S.sbx||{})[t.id];h+=row('SANDBOX &middot; real SQL',m.t,'Query simulated M_ views, run admin commands, watch the cockpit change.','data-sbxopen="'+t.id+'"',pr&&pr.complete);}
+  p.labs.forEach(id=>{const l=VISUAL_LABS.find(x=>x.id===id);if(l)h+=row('VISUAL LAB',l.t,l.sub,'data-lab="'+id+'"',S.labs[id]);});
+  p.cli.forEach(id=>{const c=CONSOLE.find(x=>x.id===id);if(c)h+=row('CONSOLE TASK',c.brief,'','data-cli="'+id+'"',S.cli[id]);});
+  p.inc.forEach(id=>{const i=INCIDENTS.find(x=>x.id===id);if(i)h+=row('WAR ROOM',i.t,'','data-inc="'+id+'"',S.inc[id]);});
+  return sec(N()+'. Practice Hands-On','<p class="meta-txt">Pick one. Each opens in Labs; the back arrow returns here.</p><div class="prac-list">'+h+'</div>',true);
+}
 function openTopic(id){
   const t=TOPICS.find(x=>x.id===id); if(!t)return;
   if(!S.topics[id]){S.topics[id]=true; save();}
@@ -543,7 +562,7 @@ function openTopic(id){
     +'<p class="sub">'+t.min+' min study &middot; Complete the 1-question Exit Ticket below to earn +25 XP &amp; Mastery.</p>'
     +(t.tldr&&t.tldr.length?'<div class="tldr-card"><div class="eyebrow">In 60 seconds</div><ul>'+t.tldr.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>':'')
     +sec(N()+'. Why It Matters','<p>'+esc(t.why)+'</p>',true)
-    +sec(N()+'. Concept',t.concept.map(p=>'<p>'+esc(p)+'</p>').join(''),true)
+    +sec(N()+'. Concept',t.concept.map(p=>'<p>'+esc(p)+'</p>').join('')+practiceCta(t),true)
     +sec(N()+'. How It Works','<ol>'+t.how.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ol>',false)
     +(t.deep&&t.deep.length?sec(N()+'. Deep Dive: Internals',t.deep.map((d,di)=>'<div class="deep-item">'
       +'<div class="deep-h"><b>'+esc(d.h)+'</b>'+vBadge(d.v)+'</div>'
@@ -560,6 +579,7 @@ function openTopic(id){
       +e.steps.map((x,i)=>'<li class="ex-step'+(i===0?' shown':'')+'">'+esc(x.s)+(x.code?'<code class="codeblock">'+esc(x.code)+'</code>':'')+(x.tbl?tblHtml(x.tbl):'')+'</li>').join('')
       +'</ol>'+(e.steps.length>1?'<button class="btn petrol sm" data-exnext="1">Next step (2 of '+e.steps.length+')</button>':'')
       +'<div class="ex-end'+(e.steps.length>1?'':' shown')+'">'+(e.tbl?tblHtml(e.tbl):'')+'<div class="ex-take"><b>Takeaway:</b> '+esc(e.take)+'</div></div></div>').join(''),false):'')
+    +practiceSec(t,sec,N)
     +(t.probe&&t.probe.length?sec(N()+'. Interview Angle: Spot the Strong Answer',t.probe.map((pr,pi)=>{
       const flip=Math.random()<0.5;const ans=flip?[[pr.strong,1],[pr.weak,0]]:[[pr.weak,0],[pr.strong,1]];
       return '<div class="probe-item"><div style="font-weight:600;margin-bottom:6px">'+esc(pr.q)+'</div>'
@@ -570,6 +590,7 @@ function openTopic(id){
       +'<span class="pill">'+esc(c.run)+'</span><span class="pill env">'+esc(c.env)+'</span>'
       +'<span class="pill '+esc(c.risk)+'">'+esc(c.risk)+'</span>'+vBadge(c.v)+'</div>'
       +'<code class="codeblock">'+esc(c.c)+'</code>'
+      +(c.run==='sql'&&typeof SBX_MISSIONS!=='undefined'&&SBX_MISSIONS[id]?'<button class="btn ghost sm sbx-runit" data-sbxtry="'+id+'" data-sbxcmd="'+t.cmds.indexOf(c)+'">Run in sandbox &rarr;</button>':'')
       +'<div class="meta-txt"><b>What:</b> '+esc(c.d)+'</div>'
       +'<div class="meta-txt"><b>When:</b> '+esc(c.when)+'</div></div>').join(''),false)
     +sec(N()+'. What Goes Wrong',t.wrong.map(w=>'<div class="wrong-item">'
@@ -1451,6 +1472,7 @@ document.addEventListener('click',async ev=>{
   if(t.id==='homeHeatBtn'){gotoView('learn');$('heatWrap').style.display='block';return;}
   if(t.id==='coachFab'){gotoView('coach');return;}
   if(t.dataset.tpage!==undefined){showTopicPage(t.dataset.tpage);return;}
+  if(t.dataset.gopractice){if(TP){const k=TP.names.indexOf('Practice Hands-On');if(k>=0)showTopicPage(k);}return;}
   if(t.dataset.topiccoach){const tp=TOPICS.find(x=>x.id===t.dataset.topiccoach);gotoView('coach');if(tp){$('chatInput').value='Go deeper on '+tp.t+': ';$('chatInput').focus();}return;}
   if(t.dataset.bmopen){openSearch(':bookmarks');return;}
   if(t.id==='startCramBtn'||t.id==='ivStartCram'){startInterview('cram');return;}
@@ -1791,6 +1813,7 @@ function renderRoute(p){
     }
     else if(a==='labs'){
       if(b==='lab'&&VISUAL_LABS.find(l=>l.id===c)) openLab(c);
+      else if(b==='sbx'&&typeof SBX_MISSIONS!=='undefined'&&SBX_MISSIONS[c]){if(typeof openSandbox==='function')openSandbox(c);else window.addEventListener('load',()=>openSandbox(c),{once:true});}
       else if(b==='inc'&&INCIDENTS.find(i=>i.id===c)) startIncident(c);
       else if(b==='list'&&c&&c!=='rapid'){gotoView('sims');showSimList(c);}
       else{gotoView('sims');p='/labs';}
@@ -1833,6 +1856,7 @@ function updateAppBar(p){
     title='Labs & War Room';
     if(b==='list'){crumb='Labs & War Room';title=SIMCAT_NAMES[c]||'Practice';}
     else if(b==='lab'){const l=VISUAL_LABS.find(x=>x.id===c);crumb='Labs / Visual lab';title=l?l.t:'Lab';}
+    else if(b==='sbx'){crumb='Labs / HANA sandbox';const tp=TOPICS.find(x=>x.id===c);title=tp?'Sandbox: '+tp.t.split(/[:,&]/)[0].trim():'HANA sandbox';}
     else if(b==='inc'){const i=INCIDENTS.find(x=>x.id===c);crumb='Labs / War Room';title=i?i.t:'Incident';}
     else if(b==='run'){crumb='Labs & War Room';title=SIMCAT_NAMES[c]||(c==='rapid'?'Rapid fire':'Practice');}
   }
