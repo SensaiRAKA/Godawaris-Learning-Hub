@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0B1418">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Godawari's SAP HANA Mastery Hub</title>
+<style>
+:root{
+  --bg:#0B1418; --surface:#12212A; --surface2:#182B36; --line:#1F3642;
+  --ink:#E8F1F4; --muted:#8FA7B2; --dim:#627E8A;
+  --gold:#F0AB00; --gold-soft:#3A2F10;
+  --petrol:#1CA8B8; --petrol-soft:#0E3238;
+  --ok:#3DD68C; --ok-soft:#0D2B1E;
+  --warn:#F59E0B; --warn-soft:#3B270A;
+  --bad:#E5484D; --bad-soft:#2F1417;
+  --mono:ui-monospace,'SF Mono','Cascadia Code','Roboto Mono',Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans',sans-serif;
+  --rad:14px;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html{font-size:16px}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.5;overflow-x:hidden;
+  padding-bottom:calc(78px + env(safe-area-inset-bottom))}
+a{color:var(--petrol);text-decoration:none}
+button{font-family:inherit;color:inherit;background:none;border:none;cursor:pointer}
+input,textarea,select{font-family:inherit;color:var(--ink)}
+
+/* ---------- header ---------- */
+.hdr{position:sticky;top:0;z-index:20;background:rgba(11,20,24,.94);backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--line);padding:10px 14px 9px}
+.hdr-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.brand{font-family:var(--mono);font-size:.72rem;letter-spacing:.14em;color:var(--gold);text-transform:uppercase}
+.brand b{color:var(--ink);font-weight:600}
+.hdr-pct{font-family:var(--mono);font-size:.7rem;color:var(--muted)}
+.membar{height:5px;background:var(--surface2);border-radius:3px;margin-top:7px;overflow:hidden}
+.membar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--petrol),var(--gold));
+  border-radius:3px;transition:width .5s cubic-bezier(.2,.8,.2,1)}
+
+/* ---------- layout ---------- */
+.view{display:none;padding:14px;max-width:720px;margin:0 auto}
+.view.on{display:block}
+.eyebrow{font-family:var(--mono);font-size:.66rem;letter-spacing:.18em;text-transform:uppercase;color:var(--dim);margin-bottom:5px}
+h2{font-size:1.15rem;font-weight:650;margin-bottom:4px}
+h3{font-size:.98rem;font-weight:650;margin-bottom:6px}
+.sub{color:var(--muted);font-size:.85rem;margin-bottom:14px}
+
+/* ---------- cards & buttons ---------- */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--rad);padding:14px;margin-bottom:12px}
+.console{background:var(--surface);border:1px solid var(--line);border-radius:var(--rad);
+  padding:13px 14px;font-family:var(--mono);font-size:.75rem;margin-bottom:14px}
+.console .ctitle{color:var(--dim);letter-spacing:.15em;font-size:.63rem;margin-bottom:6px;text-transform:uppercase}
+.console .crow{display:flex;justify-content:space-between;gap:8px;padding:3px 0;color:var(--muted)}
+.console .crow b{color:var(--ink);font-weight:500;text-align:right}
+.console .crow .hot{color:var(--gold)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 14px;
+  border-radius:10px;font-weight:650;font-size:.88rem;text-align:center;line-height:1.2}
+.btn.full{display:flex;width:100%}
+.btn.gold{background:var(--gold);color:#161006}
+.btn.petrol{background:var(--petrol);color:#042024}
+.btn.ghost{border:1px solid var(--line);color:var(--muted);background:var(--surface2)}
+.btn.danger{border:1px solid var(--bad);color:#ff9b9e;background:var(--bad-soft)}
+.btn.sm{min-height:44px;font-size:.78rem;padding:8px 11px}
+.btn:active{transform:scale(.985)}
+.btn:disabled{opacity:.5;pointer-events:none}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.btnrow .btn{flex:1 1 120px}
+
+/* ---------- pills & badges ---------- */
+.pills{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pill{font-family:var(--mono);font-size:.64rem;letter-spacing:.06em;color:var(--muted);border:1px solid var(--line);
+  border-radius:99px;padding:2px 8px;text-transform:uppercase;white-space:nowrap}
+.pill.ro{color:var(--ok);border-color:#194d34;background:var(--ok-soft)}
+.pill.cfg{color:var(--gold);border-color:var(--gold-soft);background:var(--gold-soft)}
+.pill.destructive{color:#ff8a8d;border-color:#5a1f24;background:var(--bad-soft)}
+.pill.env{color:var(--petrol);border-color:var(--petrol-soft);background:var(--petrol-soft)}
+.pill.vbadge{color:#ffd27d;border-color:#7a5412;background:var(--warn-soft);font-weight:600}
+.pill.lvl1{color:var(--ok);border-color:#194d34}
+.pill.lvl2{color:var(--petrol);border-color:var(--petrol-soft)}
+.pill.lvl3{color:var(--gold);border-color:var(--gold-soft)}
+
+/* ---------- 6-step spine card ---------- */
+.spine{background:var(--surface);border:1px solid var(--gold-soft);border-radius:var(--rad);margin-bottom:14px;overflow:hidden}
+.spine-head{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:44px;
+  padding:10px 14px;text-align:left}
+.spine-title{font-family:var(--mono);font-size:.72rem;letter-spacing:.12em;color:var(--gold);text-transform:uppercase}
+.spine-body{display:none;border-top:1px solid var(--line);padding:10px 14px 12px}
+.spine.open .spine-body{display:block}
+.spine-steps{display:grid;grid-template-columns:1fr;gap:6px}
+.spine-step{font-size:.8rem;color:var(--muted);background:var(--surface2);border-radius:8px;padding:7px 10px}
+.spine-step b{color:var(--ink);font-family:var(--mono);font-size:.74rem;letter-spacing:.06em}
+
+/* ---------- readiness dashboard ---------- */
+.plan-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+.plan-item:last-child{border-bottom:none}
+.plan-meta{min-width:0;flex:1}
+.plan-t{font-size:.86rem;font-weight:600}
+.plan-s{font-family:var(--mono);font-size:.68rem;color:var(--muted)}
+.hmap{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:6px;margin-top:10px}
+.hm-cell{border:1px solid var(--line);border-radius:8px;padding:7px 8px;text-align:left;min-height:54px;background:var(--surface2)}
+.hm-cell.c0{border-color:var(--line)}
+.hm-cell.c1{border-color:#6e2428;background:var(--bad-soft)}
+.hm-cell.c2{border-color:#6b4e14;background:var(--warn-soft)}
+.hm-cell.c3{border-color:#1a5a3c;background:var(--ok-soft)}
+.hm-id{font-family:var(--mono);font-size:.62rem;color:var(--muted);display:block}
+.hm-t{font-size:.73rem;font-weight:600;display:block;line-height:1.25;margin-top:2px}
+.hm-p{font-family:var(--mono);font-size:.64rem;color:var(--gold);display:block;margin-top:3px}
+
+/* ---------- stages & topics ---------- */
+.stage{background:var(--surface);border:1px solid var(--line);border-radius:var(--rad);margin-bottom:12px;overflow:hidden}
+.stage.locked{border-style:dashed;opacity:.82}
+.st-head{display:flex;align-items:center;gap:10px;padding:12px 14px;width:100%;min-height:56px;text-align:left}
+.st-num{flex:0 0 auto;width:32px;height:32px;border-radius:8px;background:var(--surface2);border:1px solid var(--line);
+  font-family:var(--mono);font-size:.78rem;font-weight:700;color:var(--gold);display:flex;align-items:center;justify-content:center}
+.stage.locked .st-num{color:var(--dim)}
+.st-meta{flex:1;min-width:0}
+.st-name{display:block;font-weight:650;font-size:.93rem}
+.st-tag{display:block;font-family:var(--mono);font-size:.66rem;color:var(--dim);letter-spacing:.08em;text-transform:uppercase}
+.st-pct{font-family:var(--mono);font-size:.72rem;color:var(--petrol)}
+.st-body{display:none;border-top:1px solid var(--line);padding:10px 14px 14px}
+.stage.open .st-body{display:block}
+.st-why{color:var(--muted);font-size:.83rem;margin-bottom:10px}
+.gate-box{background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:11px 12px;margin-top:10px}
+.gate-title{font-family:var(--mono);font-size:.68rem;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);margin-bottom:4px}
+.gate-line{font-size:.8rem;color:var(--muted);margin-bottom:6px}
+
+.trow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);width:100%;min-height:48px;text-align:left}
+.trow:last-of-type{border-bottom:none}
+.trow-t{font-size:.89rem;font-weight:600}
+.trow-m{font-family:var(--mono);font-size:.68rem;color:var(--muted);margin-top:2px}
+.trow-s{font-family:var(--mono);font-size:.7rem;color:var(--petrol);flex:0 0 auto}
+
+/* ---------- topic detail view ---------- */
+.sec{background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:10px;overflow:hidden}
+.sec-head{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:46px;padding:11px 14px;text-align:left}
+.sec-title{font-family:var(--mono);font-size:.74rem;letter-spacing:.1em;text-transform:uppercase;color:var(--gold)}
+.sec-body{display:none;border-top:1px solid var(--line);padding:12px 14px;font-size:.86rem}
+.sec.open .sec-body{display:block}
+.sec-body p{margin-bottom:9px;color:var(--ink)}
+.sec-body p:last-child{margin-bottom:0}
+.sec-body ol,.sec-body ul{padding-left:18px;margin-bottom:8px}
+.sec-body li{margin-bottom:6px;color:var(--ink)}
+.cmd-item,.wrong-item,.iq-item,.num-item{background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:9px}
+.cmd-item:last-child,.wrong-item:last-child,.iq-item:last-child,.num-item:last-child{margin-bottom:0}
+.codeblock{display:block;font-family:var(--mono);font-size:.77rem;background:#091115;border:1px solid var(--line);
+  border-radius:8px;padding:9px 10px;margin:6px 0;overflow-x:auto;white-space:pre;color:#c9f0f5;max-width:100%}
+.meta-txt{font-size:.8rem;color:var(--muted);margin-top:4px}
+.meta-txt b{color:var(--ink)}
+.dont-item{border-left:3px solid var(--bad);background:var(--bad-soft);padding:8px 10px;border-radius:0 8px 8px 0;margin-bottom:8px;font-size:.83rem}
+.dont-item:last-child{margin-bottom:0}
+.iq-ans{display:none;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.iq-item.open .iq-ans{display:block}
+.trap-box{background:var(--bad-soft);border-left:2px solid var(--bad);padding:7px 10px;border-radius:0 8px 8px 0;font-size:.8rem;margin-top:7px}
+
+/* ---------- sims hub & engines ---------- */
+.sgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+.scard{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:13px;text-align:left;min-height:92px}
+.scard.hi{border-color:var(--gold-soft)}
+.scard .sn{font-family:var(--mono);font-size:.64rem;letter-spacing:.12em;color:var(--dim);text-transform:uppercase;display:block}
+.scard .st{font-weight:650;font-size:.9rem;margin:3px 0;display:block}
+.scard .ss{font-family:var(--mono);font-size:.69rem;color:var(--petrol);display:block}
+
+/* incident HUD */
+.hud{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.hud-box{background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-family:var(--mono)}
+.hud-k{font-size:.62rem;color:var(--dim);text-transform:uppercase;letter-spacing:.12em;display:block}
+.hud-v{font-size:1rem;font-weight:700;color:var(--gold)}
+.hud-v.bad{color:var(--bad)}
+.term-log{background:#081014;border:1px solid var(--line);border-radius:10px;padding:10px;font-family:var(--mono);
+  font-size:.74rem;max-height:260px;overflow-y:auto;margin-bottom:12px}
+.t-entry{border-bottom:1px dashed var(--line);padding-bottom:8px;margin-bottom:8px}
+.t-entry:last-child{border-bottom:none;margin-bottom:0;padding-bottom:0}
+.t-cmd{color:var(--petrol);font-weight:600;margin-bottom:4px;word-break:break-word}
+.t-out{color:#cde4ea;white-space:pre-wrap;overflow-x:auto}
+.t-eff{color:var(--gold);margin-top:4px}
+.t-eff.bad{color:#ff8a8d}
+.t-eff.ok{color:var(--ok)}
+.tool-btn{display:block;width:100%;text-align:left;background:var(--surface2);border:1px solid var(--line);
+  border-radius:10px;padding:10px 12px;margin-bottom:8px;min-height:48px}
+.tool-btn.used{opacity:.65;border-color:var(--petrol-soft)}
+.tool-btn .tb-top{display:flex;justify-content:space-between;gap:8px;font-size:.84rem;font-weight:600}
+.tool-btn .tb-cmd{font-family:var(--mono);font-size:.7rem;color:var(--muted);margin-top:3px;word-break:break-word}
+
+/* console lab */
+.cli-input{width:100%;background:#081014;border:1px solid var(--line);border-radius:10px;padding:12px;
+  font-family:var(--mono);font-size:.82rem;color:#d6f5f9;margin-bottom:8px;min-height:48px}
+
+/* quiz / drill / detective / interview */
+.qbox{background:var(--surface);border:1px solid var(--line);border-radius:var(--rad);padding:14px;margin-bottom:12px}
+.qprog{font-family:var(--mono);font-size:.7rem;color:var(--dim);display:flex;justify-content:space-between;gap:8px;margin-bottom:9px}
+.qtimer.low{color:var(--bad)}
+.qq{font-size:.96rem;font-weight:600;margin-bottom:12px}
+.opt{display:block;width:100%;text-align:left;background:var(--surface2);border:1px solid var(--line);
+  border-radius:10px;padding:11px 13px;margin-bottom:8px;font-size:.86rem;min-height:44px}
+.opt.sel{border-color:var(--petrol);background:var(--petrol-soft)}
+.opt.right{border-color:var(--ok);background:var(--ok-soft)}
+.opt.wrong{border-color:var(--bad);background:var(--bad-soft)}
+.expl{font-size:.82rem;color:var(--muted);border-left:2px solid var(--gold);padding:7px 10px;margin:6px 0 10px;background:var(--surface2);border-radius:0 8px 8px 0}
+.score-big{font-family:var(--mono);font-size:2.2rem;color:var(--gold);text-align:center;margin:6px 0}
+.score-note{text-align:center;color:var(--muted);font-size:.85rem;margin-bottom:12px}
+.bigbtns{display:flex;gap:10px;margin-bottom:10px}
+.tf{flex:1;min-height:58px;border-radius:12px;font-weight:750;font-size:.98rem;letter-spacing:.08em;
+  border:1px solid var(--line);background:var(--surface2)}
+.tf.right{border-color:var(--ok);background:var(--ok-soft)}
+.tf.wrong{border-color:var(--bad);background:var(--bad-soft)}
+.no{border-color:var(--bad)!important;animation:shake .3s}
+@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+
+.must-row{display:flex;align-items:flex-start;gap:10px;padding:9px 10px;background:var(--surface2);border:1px solid var(--line);
+  border-radius:9px;margin-bottom:7px;min-height:44px;cursor:pointer;font-size:.83rem}
+.must-row input{width:20px;height:20px;margin-top:2px;flex:0 0 auto;accent-color:var(--gold)}
+.txtarea{width:100%;min-height:84px;background:var(--surface2);border:1px solid var(--line);border-radius:10px;
+  padding:10px 12px;font-size:.86rem;margin-bottom:10px;resize:vertical}
+.filter-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.filter-row select{flex:1 1 130px;min-height:44px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:.84rem}
+
+/* ---------- coach ---------- */
+.chat{display:flex;flex-direction:column;gap:10px;min-height:38vh;margin-bottom:12px}
+.msg{max-width:90%;padding:10px 13px;border-radius:14px;font-size:.87rem;white-space:pre-wrap;word-wrap:break-word}
+.msg.u{align-self:flex-end;background:var(--petrol-soft);border:1px solid #14454e;border-bottom-right-radius:4px}
+.msg.a{align-self:flex-start;background:var(--surface);border:1px solid var(--line);border-bottom-left-radius:4px}
+.msg.sys{align-self:center;color:var(--dim);font-size:.75rem;font-family:var(--mono);text-align:center}
+.chips{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px}
+.chip{font-size:.76rem;border:1px solid var(--line);border-radius:99px;padding:8px 12px;min-height:38px;color:var(--muted);background:var(--surface)}
+.chatbar{position:fixed;left:0;right:0;bottom:calc(64px + env(safe-area-inset-bottom));z-index:19;
+  background:rgba(11,20,24,.96);backdrop-filter:blur(10px);border-top:1px solid var(--line);
+  padding:9px 12px;display:none;gap:8px}
+.chatbar.on{display:flex}
+.chatbar input{flex:1;background:var(--surface);border:1px solid var(--line);border-radius:99px;
+  color:var(--ink);padding:10px 14px;font-size:.88rem;min-height:44px}
+.send{flex:0 0 auto;background:var(--gold);color:#161006;border-radius:99px;width:44px;height:44px;
+  font-weight:800;font-size:1.1rem;display:flex;align-items:center;justify-content:center}
+.keycard{background:var(--surface);border:1px solid var(--gold-soft);border-radius:var(--rad);padding:14px;margin-bottom:12px}
+.keycard input{width:100%;background:var(--surface2);border:1px solid var(--line);border-radius:10px;
+  color:var(--ink);padding:11px 12px;font-size:.84rem;font-family:var(--mono);margin:8px 0;min-height:44px}
+
+/* ---------- bottom nav ---------- */
+.nav{position:fixed;left:0;right:0;bottom:0;z-index:21;display:flex;background:rgba(11,20,24,.97);
+  backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+.nav button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--dim);
+  font-size:.6rem;font-family:var(--mono);letter-spacing:.08em;text-transform:uppercase;min-height:50px;padding:4px 2px}
+.nav button svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.nav button.on{color:var(--gold)}
+
+.footer{text-align:center;font-family:var(--mono);font-size:.66rem;color:var(--dim);padding:18px 12px 8px}
+.reset-confirm{display:none;margin-top:10px;background:var(--bad-soft);border:1px solid var(--bad);border-radius:10px;padding:10px}
+.reset-confirm.on{display:block}
+@media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<header class="hdr">
+  <div class="hdr-row">
+    <div class="brand"><b>Godawari</b> &middot; SAP HANA Mastery</div>
+    <div class="hdr-pct" id="hdrPct">0% ready</div>
+  </div>
+  <div class="membar"><i id="memFill"></i></div>
+</header>
+
+<!-- ================= LEARN (DASHBOARD + STAGES + TOPIC CARD) ================= -->
+<main class="view on" id="view-learn">
+  <div id="learnHome">
+    <div class="console">
+      <div class="ctitle">M_HANA_READINESS</div>
+      <div class="crow"><span>TRACK</span><b>SAP HANA 2.0 On-Prem + HANA Cloud SME</b></div>
+      <div class="crow"><span>XP_LEVEL</span><b class="hot" id="stXP">LV 1</b></div>
+      <div class="crow"><span>TOPICS_REVIEWED</span><b id="stTopics">0 / 0</b></div>
+      <div class="crow"><span>INCIDENTS_PASSED</span><b id="stInc">0 / 0</b></div>
+      <div class="crow"><span>SPACED_REP_DUE</span><b id="stDue">0 due</b></div>
+      <div class="crow"><span>BADGES</span><b id="stBadges">none yet</b></div>
+    </div>
+
+    <div id="spineLearn"></div>
+
+    <div class="card">
+      <div class="eyebrow">Today's plan</div>
+      <h3>3 Weakest Topics</h3>
+      <div id="todayPlan"></div>
+      <div class="btnrow">
+        <button class="btn ghost sm" id="toggleHeat">Show Readiness Heat Map</button>
+        <button class="btn petrol sm" id="startDueBtn" style="display:none">Review Due Items</button>
+      </div>
+      <div id="heatWrap" style="display:none;margin-top:10px">
+        <div class="eyebrow">Topic Readiness Heat Map</div>
+        <div class="hmap" id="heatMap"></div>
+      </div>
+    </div>
+
+    <div class="eyebrow" style="margin-top:14px">Curriculum Stages (1 to 8)</div>
+    <div id="stageList"></div>
+
+    <div class="footer">
+      SAP HANA Mastery Hub &middot; v2.0 (glh-v2)<br><br>
+      <button class="btn ghost sm" id="resetInitBtn">Reset all progress</button>
+      <div class="reset-confirm" id="resetConfirm">
+        <p style="font-size:.8rem;color:#ffb4b6;margin-bottom:8px">Wipe all v2 progress, quiz scores, simulations, Leitner queue, XP, and chat?</p>
+        <div class="btnrow">
+          <button class="btn ghost sm" id="resetCancel">Cancel</button>
+          <button class="btn danger sm" id="resetDo">Confirm wipe</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="topicDetail" style="display:none"></div>
+</main>
+
+<!-- ================= SIMS (5A, 5B, 5C, 5E + ARCADE) ================= -->
+<main class="view" id="view-sims">
+  <div id="simsHome">
+    <div class="eyebrow">Pressure Practice</div>
+    <h2>Simulations &amp; Drills</h2>
+    <p class="sub">Practice triage, evidence gathering, CLI syntax, and root-cause isolation under realistic pressure.</p>
+    <div id="spineSims"></div>
+    <div class="sgrid" id="simsHubGrid"></div>
+    <div id="simsSubList"></div>
+  </div>
+  <div id="simsRun" style="display:none"></div>
+</main>
+
+<!-- ================= INTERVIEW MOCK (5D) ================= -->
+<main class="view" id="view-interview">
+  <div id="ivHome">
+    <div class="eyebrow">Senior / SME Interview Prep</div>
+    <h2>Interview Mock</h2>
+    <p class="sub">Answer aloud under a timer, reveal the spoken model answer, self-grade against required concepts, then handle the follow-up.</p>
+    <div id="spineIv"></div>
+    <div class="card">
+      <div class="eyebrow">Configure Session</div>
+      <div class="filter-row">
+        <select id="ivStage">
+          <option value="all">All Stages</option>
+        </select>
+        <select id="ivLevel">
+          <option value="all">All Levels (L1-L3)</option>
+          <option value="1">L1 - Foundations</option>
+          <option value="2">L2 - Administer</option>
+          <option value="3">L3 - Senior / SME</option>
+        </select>
+      </div>
+      <div class="btnrow">
+        <button class="btn gold" id="ivStartFiltered">Start Filtered Drill</button>
+        <button class="btn petrol" id="ivStartLoop">Full Loop (10 Mixed)</button>
+      </div>
+      <p class="meta-txt" id="ivBankInfo" style="margin-top:8px"></p>
+    </div>
+  </div>
+  <div id="ivRun" style="display:none"></div>
+</main>
+
+<!-- ================= QUIZ & LEITNER ================= -->
+<main class="view" id="view-quiz">
+  <div id="quizHome">
+    <div class="eyebrow">Gates &amp; Spaced Repetition</div>
+    <h2>Quizzes</h2>
+    <p class="sub">Pass each stage gate quiz (70%+) alongside its gate incident to unlock the next stage, or run the 40-question timed mock.</p>
+    <div id="quizDueCard" class="card" style="display:none"></div>
+    <div class="sgrid" id="quizGrid"></div>
+  </div>
+  <div id="quizRun" style="display:none">
+    <div class="qbox">
+      <div class="qprog"><span id="qCount"></span><span class="qtimer" id="qTimer"></span></div>
+      <div class="qq" id="qText"></div>
+      <div id="qOpts"></div>
+      <div class="expl" id="qExpl" style="display:none"></div>
+      <div class="btnrow">
+        <button class="btn ghost sm" id="qQuit">Quit</button>
+        <button class="btn ghost sm" id="qAsk" style="display:none">Ask coach why</button>
+        <button class="btn gold sm" id="qNext" style="display:none">Next</button>
+      </div>
+    </div>
+  </div>
+  <div id="quizDone" style="display:none">
+    <div class="qbox">
+      <div class="eyebrow" id="doneLabel">Result</div>
+      <div class="score-big" id="doneScore"></div>
+      <div class="score-note" id="doneNote"></div>
+      <div class="btnrow">
+        <button class="btn ghost" id="doneBack">Back</button>
+        <button class="btn gold" id="doneRetry">Retry</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- ================= COACH ================= -->
+<main class="view" id="view-coach">
+  <div class="eyebrow">On-Demand SME Mentor</div>
+  <h2>Ask HANA Coach</h2>
+  <p class="sub">Pure SAP HANA guidance (2.0 on-prem and HANA Cloud) tailored for senior DBA interview depth and incident reasoning.</p>
+  <div class="keycard" id="keyCard" style="display:none">
+    <h3 style="color:var(--gold)">Self-hosted mode</h3>
+    <p style="font-size:.8rem;color:var(--muted)">Running outside claude.ai requires your own Anthropic API key (console.anthropic.com). It is stored only in this browser and sent only to api.anthropic.com.</p>
+    <input id="keyInput" type="password" placeholder="sk-ant-..." autocomplete="off">
+    <button class="btn gold full" id="keySave">Save key</button>
+  </div>
+  <div class="chips" id="chips"></div>
+  <div class="chat" id="chat"></div>
+</main>
+
+<div class="chatbar" id="chatbar">
+  <input id="chatInput" placeholder="e.g. Walk me through a savepoint critical phase..." autocomplete="off">
+  <button class="send" id="chatSend">&uarr;</button>
+</div>
+
+<nav class="nav">
+  <button data-v="learn" class="on"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 016.5 17H20M4 19.5V5.5A2.5 2.5 0 016.5 3H20v14H6.5A2.5 2.5 0 004 19.5z"/></svg>Learn</button>
+  <button data-v="sims"><svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>Sims</button>
+  <button data-v="interview"><svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3zM19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>Interview</button>
+  <button data-v="quiz"><svg viewBox="0 0 24 24"><path d="M9 11l3 3 7-8M20 12v6a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h9"/></svg>Quiz</button>
+  <button data-v="coach"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 01-8 8H5l-2 2V12a9 9 0 0118 0z"/></svg>Coach</button>
+</nav>
+
+<script>
+'use strict';
+/* =====================================================================
+   Godawari's SAP HANA Mastery Hub - v2.0
+   Single-file, vanilla JS, ASCII-only source, offline & GitHub Pages ready.
+   Pure SAP HANA (2.0 On-Prem + SAP HANA Cloud) SME & interview prep.
+   ===================================================================== */
+
+const SPINE=[
+  {k:'1. TRIAGE',d:'Scope business impact, affected tenants/users, and urgency before touching anything.'},
+  {k:'2. PRESERVE',d:'Capture volatile evidence (alerts, M_ views, traces, runtime dumps); do not destroy state via blind restarts.'},
+  {k:'3. DIAGNOSE',d:'Run cheapest read-only checks first to separate database, storage, OS, and application causes.'},
+  {k:'4. FIX',d:'Apply the least destructive effective action, honoring change control and keeping a rollback path.'},
+  {k:'5. VERIFY',d:'Confirm both database metrics and the business/application symptom have recovered.'},
+  {k:'6. PREVENT',d:'Document root cause, update alerting/runbooks, notify stakeholders, and open an SAP Support case with full diagnostics if needed.'}
+];
+
+const LVLS=[
+  'HANA Observer','System Navigator','Persistence Analyst','Memory Guardian',
+  'Recovery Specialist','HSR Strategist','Performance Diagnostician','HANA SME'
+];
+
+const STAGES=[
+  {id:1,name:'Foundations',tag:'Architecture, Processes, MDC & Tools',
+   why:'Core SAP HANA vocabulary, column vs row storage, process roles, multitenant isolation, and operational entry commands.',
+   gateQuiz:'st1',gateSim:'inc_s1_1'},
+  {id:2,name:'Core Internals',tag:'Persistence, Savepoints, Delta Merge & MVCC',
+   why:'Heavy interview territory: how an in-memory database guarantees durability, processes writes via delta merges, and manages concurrency.',
+   gateQuiz:'st2',gateSim:'inc_s2_1'},
+  {id:3,name:'Memory, CPU, Disk & Resources',tag:'Allocation, OOM, Threads, Workload & Linux',
+   why:'Memory is the primary constraint in HANA. Master allocation pools, unload behavior, OOM dumps, workload classes, and OS prerequisites.',
+   gateQuiz:'st3',gateSim:'inc_s3_1'},
+  {id:4,name:'Backup, Recovery & Data Protection',tag:'Backint, Catalog, PITR & Copy/Move',
+   why:'Every senior DBA interview tests backup chains, log backup failures, catalog loss, and tenant-level point-in-time recovery.',
+   gateQuiz:'st4',gateSim:'inc_s4_1'},
+  {id:5,name:'High Availability & Disaster Recovery',tag:'HSR, Clusters, Scale-Out & NSE',
+   why:'System Replication modes, takeover/failback discipline, split-brain prevention, scale-out distribution, and warm data tiering.',
+   gateQuiz:'st5',gateSim:'inc_s5_1'},
+  {id:6,name:'Security, Configuration & Lifecycle',tag:'Roles, Auth, Encryption, ini & hdblcm',
+   why:'Least-privilege administration, SYSTEM lockdown, layered configuration parameters, patching strategy, and data movement.',
+   gateQuiz:'st6',gateSim:'inc_s6_1'},
+  {id:7,name:'Monitoring, Diagnostics & Tuning',tag:'Alerts, M_ Views, Traces & Plan Analysis',
+   why:'Structured triage with M_ views, expensive statements, blocked transactions, runtime dumps, consistency checks, and SAP Support.',
+   gateQuiz:'st7',gateSim:'inc_s7_1'},
+  {id:8,name:'HANA Cloud Delta & Expert Scenarios',tag:'Cloud Ops, Migration & Cross-Cutting Incidents',
+   why:'Operating mixed estates: what HANA Cloud abstracts vs what judgement stays yours, plus multi-factor senior incident scenarios.',
+   gateQuiz:'st8',gateSim:'inc_s8_1'}
+];
+
+/* Top-level content arrays populated by stage packs below */
+const TOPICS=[];
+const IQ=[];
+const QUIZ=[];
+const INCIDENTS=[];
+const CONSOLE=[];
+const DRILL=[];
+const DETECT=[];
+const RAPID=[];
+const SEQS=[];
+
+/* =====================================================================
+   CONTENT PACKS (Paste Stage 1-8 packs between marker comments)
+   ===================================================================== */
+
+/* BEGIN STAGE 1 DATA */
+TOPICS.push(
+{
+  id:'s1_arch',st:1,t:'In-Memory Architecture, Column vs Row Store & Compression',min:25,
+  why:'Every SAP HANA interview opens here to test whether you understand how HANA stays fast without sacrificing durability. Weak candidates confuse "in-memory" with volatile RAM and cannot explain why dictionary encoding makes analytical scans viable.',
+  concept:[
+    'SAP HANA keeps active working data in RAM while persisting every committed change to disk. In-memory means data is read and processed directly in RAM rather than fetched page-by-page from disk during normal queries; persistence still guarantees full ACID durability.',
+    'The Column Store (default for application tables) stores each column contiguously in memory. Analytical queries read only the needed columns, benefit from CPU cache locality, and compress tightly via Dictionary Encoding (each distinct value is stored once in a sorted dictionary and replaced in the data vector by a compact integer value ID).',
+    'The Row Store stores complete records contiguously in memory and loads fully into RAM at startup. It is suited for small tables accessed mostly by primary key where entire rows are read or updated frequently, such as internal system metadata.'
+  ],
+  how:[
+    'When a table is created without specifying store type, HANA defaults to COLUMN table.',
+    'Column values pass through dictionary encoding (distinct values -> sorted dictionary + integer value ID vector), followed by secondary compression such as prefix, run-length, cluster, or sparse encoding during optimization.',
+    'At startup, Row Store tables load completely into RAM. Column Store tables load lazily on demand (column by column) unless explicitly marked for preload.',
+    'Queries scan only referenced columns using SIMD vector operations on compressed integer IDs, avoiding unnecessary decompression until final projection.'
+  ],
+  cmds:[
+    {c:'SELECT DATABASE_NAME, HOST, VERSION, USAGE FROM M_DATABASE;',d:'Shows database identity, HANA revision version, and usage type.',when:'First orientation check on any unfamiliar HANA system.',run:'sql',env:'both',risk:'ro',v:0},
+    {c:'SELECT * FROM M_SYSTEM_OVERVIEW;',d:'High-level health summary: services, memory, CPU, disk, and alerts.',when:'Quick health snapshot at shift start or initial triage.',run:'sql',env:'both',risk:'ro',v:0},
+    {c:'SELECT TOP 10 SCHEMA_NAME, TABLE_NAME, RECORD_COUNT, ROUND(MEMORY_SIZE_IN_TOTAL/1024/1024,1) AS MEM_MB FROM M_CS_TABLES ORDER BY MEMORY_SIZE_IN_TOTAL DESC;',d:'Lists the largest column-store tables by total memory footprint.',when:'Investigating which tables dominate RAM usage.',run:'sql',env:'both',risk:'ro',v:0},
+    {c:'SELECT TOP 10 SCHEMA_NAME, TABLE_NAME, ROUND((FIXED_PART_SIZE+VARIABLE_PART_SIZE)/1024/1024,1) AS MEM_MB FROM M_RS_TABLES ORDER BY (FIXED_PART_SIZE+VARIABLE_PART_SIZE) DESC;',d:'Lists the largest row-store tables in memory.',when:'Checking unexpected row-store memory growth.',run:'sql',env:'both',risk:'ro',v:1}
+  ],
+  wrong:[
+    {sym:'Startup takes unusually long and RAM spikes immediately after start.',causes:['Large application tables accidentally created in Row Store','Aggressive preload flags set on huge column tables'],first:'Check M_RS_TABLES total size and M_TABLES preload flags.',fix:'Convert inappropriate large row tables to column store during a maintenance window and review PRELOAD settings.'},
+    {sym:'Analytical query consumes excessive CPU and memory on a wide table.',causes:['SELECT * forcing load of unused columns','Table sits in Row Store forcing full-row scans'],first:'Inspect table store type in TABLES and memory in M_CS_TABLES / M_RS_TABLES.',fix:'Restrict projections to needed columns and ensure analytical tables use Column Store.'},
+    {sym:'Column table memory is far larger than expected for row count.',causes:['High-cardinality free-text columns defeating dictionary compression','Unmerged delta store or unoptimized compression'],first:'Inspect M_CS_ALL_COLUMNS for COMPRESSION_TYPE and MEMORY_SIZE_IN_MAIN vs DELTA.',fix:'Trigger or inspect delta merge/compression optimization and evaluate NSE or archiving for cold columns.'}
+  ],
+  dont:[
+    'Do not convert large analytical tables to Row Store hoping to speed up inserts; Row Store loads fully at startup and lacks columnar compression.',
+    'Do not tell an interviewer that an in-memory database loses committed data on reboot.',
+    'Do not run SELECT * in diagnostic queries on wide column tables in production; it loads every column into memory.'
+  ],
+  nums:[
+    {k:'Default table store type',val:'Column Store',v:0},
+    {k:'Max rows per single column-store table or partition',val:'~2 billion (2^31 - 1)',v:0},
+    {k:'Rule-of-thumb sizing for table data vs allocation limit',val:'Keep data under ~50% of allocation limit to leave working memory headroom',v:0}
+  ],
+  refs:[
+    {t:'SAP HANA Administration Guide (SAP Help)',url:'https://help.sap.com/docs/SAP_HANA_PLATFORM'},
+    {t:'Learning Journey: Installing and Administering SAP HANA',url:'https://learning.sap.com/learning-journeys/installing-and-administering-sap-hana'}
+  ],
+  iq:['iq_s1_1','iq_s1_2','iq_s1_3','iq_s1_4']
+},
+{
+  id:'s1_proc',st:1,t:'Core Processes, MDC (SYSTEMDB vs Tenants), Ports & HDB/sapcontrol',min:25,
+  why:'Operational triage starts with knowing which OS process owns which responsibility and whether an action belongs in SYSTEMDB or a tenant. Interviewers test this with "one tenant is down" and port/process questions.',
+  concept:[
+    'An on-prem SAP HANA instance is identified by a 3-character SID (System ID), a 2-digit instance number (00-99), and the OS administrator account <sid>adm. Installed binaries and instance files live under /usr/sap/<SID>/HDB<NN> and /hana/shared/<SID>.',
+    'Multitenant Database Containers (MDC) is the standard architecture in HANA 2.0: one SYSTEMDB manages system-wide topology, configuration, and tenant lifecycle, while one or more isolated Tenant Databases hold application data, users, and independent backup/recovery scopes.',
+    'Key OS services: hdbdaemon (starts/monitors services), hdbnameserver (topology, landscape, SYSTEMDB SQL), hdbindexserver (tenant data store and SQL execution), hdbcompileserver (stored procedure/SQLScript compilation), hdbpreprocessor (text/search analysis), hdbwebdispatcher (HTTP/HTTPS routing), and optional XS engine/XSA services.'
+  ],
+  how:[
+    'hdbdaemon starts first and spawns nameserver and supporting services based on daemon.ini.',
+    'SYSTEMDB SQL port follows 3<NN>13 (where <NN> is the instance number). Tenant SQL ports are assigned dynamically starting around 3<NN>15 (or 3<NN>41+ depending on tenant count); always verify in M_SERVICES rather than guessing.',
+    'Admin tasks that cross tenants (create/drop/start/stop/recover a tenant) execute while connected to SYSTEMDB; application queries and tenant user grants execute inside the tenant.',
+    'Use sapcontrol or HDB commands as <sid>adm on-prem to check process states (GREEN/YELLOW/GRAY) and start or stop cleanly.'
+  ],
+  cmds:[
+    {c:'sapcontrol -nr 00 -function GetProcessList',d:'Displays every HANA service state (GREEN, YELLOW, GRAY), PID, and uptime.',when:'First OS check during startup, shutdown, or outage triage.',run:'os',env:'onprem',risk:'ro',v:0},
+    {c:'HDB info',d:'Lists running HANA processes for the current <sid>adm instance.',when:'Quick OS-level verification of active HANA processes.',run:'os',env:'onprem',risk:'ro',v:0},
+    {c:'SELECT DATABASE_NAME, ACTIVE_STATUS, ACTIVE_STATUS_DETAILS FROM M_DATABASES;',d:'Shows all databases (SYSTEMDB and tenants) and whether each is active.',when:'Run in SYSTEMDB when one tenant appears unreachable.',run:'sql',env:'onprem',risk:'ro',v:0},
+    {c:'SELECT HOST, PORT, SERVICE_NAME, SQL_PORT, ACTIVE_STATUS FROM M_SERVICES;',d:'Shows active services, internal ports, and SQL ports.',when:'Verifying which SQL port a tenant listens on or if indexserver is down.',run:'sql',env:'both',risk:'ro',v:0},
+    {c:'hdbsql -i 00 -d SYSTEMDB -u SYSTEM',d:'Opens an interactive CLI SQL session to SYSTEMDB on instance 00.',when:'Administering HANA from OS shell or scripts when Cockpit is unavailable.',run:'os',env:'onprem',risk:'ro',v:0},
+    {c:'ALTER SYSTEM START DATABASE PRD;',d:'Starts a stopped tenant database without restarting SYSTEMDB or sibling tenants.',when:'Run in SYSTEMDB after confirming why tenant PRD stopped.',run:'sql',env:'onprem',risk:'cfg',v:0}
+  ],
+  wrong:[
+    {sym:'Application cannot connect to tenant PRD, while other tenants are healthy.',causes:['Tenant PRD indexserver crashed or was stopped','Application targeting wrong SQL port after tenant recreation'],first:'Connect to SYSTEMDB and check M_DATABASES and M_SERVICES.',fix:'Review PRD indexserver trace files for root cause, then run ALTER SYSTEM START DATABASE PRD from SYSTEMDB.'},
+    {sym:'ALTER SYSTEM START DATABASE fails with syntax/feature or privilege error.',causes:['Command was executed inside a tenant instead of SYSTEMDB','User lacks DATABASE ADMIN privilege'],first:'Confirm current database via SELECT * FROM M_DATABASE.',fix:'Reconnect to SYSTEMDB with a privileged named admin user and rerun.'},
+    {sym:'sapcontrol shows hdbindexserver YELLOW for a long time after start.',causes:['Large row-store load or heavy crash-recovery redo replay in progress','Storage I/O bottleneck during startup'],first:'Check indexserver trace file tail before assuming a hang.',fix:'Wait for redo replay/row-store load to finish; never kill -9 during recovery.'}
+  ],
+  dont:[
+    'Do not run HDB stop / HDB restart when only a single tenant is down; that knocks offline every healthy tenant sharing the instance.',
+    'Do not run kill -9 on hdbindexserver during YELLOW startup/recovery states.',
+    'Do not hardcode tenant SQL ports in runbooks without checking M_SERVICES.'
+  ],
+  nums:[
+    {k:'SYSTEMDB SQL port formula',val:'3<NN>13 (e.g., 30013 for instance 00)',v:0},
+    {k:'First tenant SQL port (typical default)',val:'3<NN>15 (verify via M_SERVICES)',v:1},
+    {k:'Instance number range',val:'00 to 99',v:0}
+  ],
+  refs:[
+    {t:'SAP HANA Administration Guide (SAP Help)',url:'https://help.sap.com/docs/SAP_HANA_PLATFORM'}
+  ],
+  iq:['iq_s1_5','iq_s1_6','iq_s1_7','iq_s1_8']
+}
+);
+
+IQ.push(
+{id:'iq_s1_1',st:1,topic:'s1_arch',lvl:1,
+ q:'If SAP HANA is an in-memory database, what happens to committed data if the server loses power?',
+ ans:'Committed data is not lost on a power failure because SAP HANA has a full disk persistence layer. Every transaction commit is written synchronously to the redo log volume before the commit is acknowledged to the client. Periodically, by default every five minutes, a savepoint flushes modified data pages from memory to the data volumes. When the host restarts, HANA reloads the last consistent savepoint from the data volumes and replays all committed redo log entries recorded after that savepoint. Uncommitted transactions are rolled back, preserving full ACID durability.',
+ must:['persistence layer on disk','redo log written on commit','savepoint flushes data pages','replay redo log after last savepoint','uncommitted work rolled back'],
+ follow:[
+   {q:'Does every column table reload completely into RAM before SQL access opens?',ans:'No. Row-store tables load completely at startup, whereas column-store tables load lazily on demand column by column unless preload flags are set.'}
+ ],
+ trap:'Saying RAM is backed by battery/UPS or claiming data since the last savepoint is lost.'},
+{id:'iq_s1_2',st:1,topic:'s1_arch',lvl:1,
+ q:'Explain the difference between Column Store and Row Store in SAP HANA and when each is appropriate.',
+ ans:'In Column Store, which is the default in HANA, values for a single column are stored contiguously in memory. That lets analytical queries scan only the columns they reference and allows strong compression through dictionary encoding and secondary compression methods. In Row Store, all fields of a record are stored contiguously, and row-store tables are loaded completely into RAM at startup. Row Store is only suited for small tables accessed primarily by full-row key lookups, such as internal metadata tables. For almost all business and analytical tables, Column Store delivers much lower memory consumption and faster aggregations.',
+ must:['column store is default','contiguous column storage','dictionary encoding compression','row store loads fully at startup','row store only for small full-row lookup tables'],
+ follow:[
+   {q:'What happens if someone runs SELECT * on a 200-column table in Column Store?',ans:'HANA must load and reconstruct all 200 columns in memory, eliminating the columnar projection benefit and driving up memory and CPU usage.'}
+ ],
+ trap:'Claiming Row Store should be used for all OLTP tables in SAP HANA.'},
+{id:'iq_s1_3',st:1,topic:'s1_arch',lvl:2,
+ q:'How does dictionary encoding work in SAP HANA column tables, and how do you check a table\'s memory footprint?',
+ ans:'Dictionary encoding splits each column into two structures: a sorted dictionary holding every distinct value once, and an attribute vector storing compact integer value IDs instead of repeating the raw strings or numbers. Because business columns often have repeated values, this shrinks RAM usage dramatically and lets HANA execute scans and filters on compact integers. During delta merges and optimization, HANA can layer secondary compression like prefix or run-length encoding on top. To inspect memory usage, I query M_CS_TABLES for table-level main and delta memory, and M_CS_ALL_COLUMNS when I need per-column compression types and sizes.',
+ must:['sorted dictionary of distinct values','integer value ID vector','secondary compression on top','M_CS_TABLES','M_CS_ALL_COLUMNS'],
+ follow:[
+   {q:'What kind of column compresses poorly with dictionary encoding?',ans:'High-cardinality unique columns such as GUIDs, timestamps with microsecond uniqueness, or free-text blobs where almost every row is distinct.'}
+ ],
+ trap:'Describing compression as generic zip/gzip on disk files rather than in-memory dictionary + integer vector encoding.'},
+{id:'iq_s1_4',st:1,topic:'s1_arch',lvl:3,
+ q:'An application team complains that a freshly restarted HANA system feels sluggish for the first hour of the workday and wants to preload every table at startup. What do you do first and how do you advise them?',
+ ans:'First, I triage the scope: which specific queries or transactions are slow and how many users are affected. Before changing any preload flags, I preserve baseline evidence by checking M_CS_LOADS, M_CS_UNLOADS, and M_EXPENSIVE_STATEMENTS to confirm whether the latency is truly lazy column loading rather than an unrelated plan or I/O issue. I explain the trade-off clearly: setting full preload on every table will drastically extend restart downtime and can push the system straight into memory pressure if total table data approaches the allocation limit. The least destructive effective fix is targeted preload only for latency-critical hot tables or columns, paired with checking memory headroom in M_SERVICE_MEMORY. After applying selective preload in non-prod first, I verify morning response times and document the policy so preload flags stay governed.',
+ must:['triage scope of slow queries','check M_CS_LOADS or M_CS_UNLOADS first','trade-off of longer startup time','risk of memory pressure','selective preload on hot tables only'],
+ follow:[
+   {q:'How does sizing headroom affect that recommendation?',ans:'If table data already exceeds roughly half the allocation limit, forcing everything into RAM leaves too little working memory for merges and query intermediates, triggering immediate unloads.'}
+ ],
+ trap:'Agreeing to enable global preload on all tables without measuring memory headroom or startup RTO impact.'},
+{id:'iq_s1_5',st:1,topic:'s1_proc',lvl:1,
+ q:'What is the role of SYSTEMDB versus a Tenant Database in SAP HANA MDC?',
+ ans:'In Multitenant Database Containers, a single HANA system runs one SYSTEMDB alongside one or more isolated tenant databases. SYSTEMDB holds system-wide landscape topology and central configuration and performs cross-tenant administration such as creating, starting, stopping, and recovering tenants. It does not store application data. Each tenant database has its own catalog, users, roles, persistence isolation, and backup/recovery scope, running its own indexserver service. That isolation lets an administrator recover or stop one tenant without taking down sibling tenants on the same system.',
+ must:['SYSTEMDB manages topology and lifecycle','no application data in SYSTEMDB','tenants have isolated users/data/backups','tenant runs its own indexserver','single tenant can be recovered or stopped independently'],
+ follow:[
+   {q:'Can you run ALTER SYSTEM START DATABASE from inside a tenant?',ans:'No. Starting, stopping, creating, or recovering a tenant must be initiated from SYSTEMDB.'}
+ ],
+ trap:'Describing SYSTEMDB as a shared application schema or saying all tenants share one user store.'},
+{id:'iq_s1_6',st:1,topic:'s1_proc',lvl:1,
+ q:'Name the main OS-level processes in a standard on-prem SAP HANA instance and what each does.',
+ ans:'The hdbdaemon is the master watchdog process that starts, monitors, and restarts other HANA services. The hdbnameserver maintains landscape topology, tracks where tables and services live, and handles SYSTEMDB SQL access. The hdbindexserver is the primary data engine for each tenant, holding column and row data in memory and executing SQL statements. Supporting services include hdbcompileserver for compiling stored procedures and SQLScript, hdbpreprocessor for text analysis and search preprocessing, and hdbwebdispatcher for HTTP and HTTPS routing.',
+ must:['hdbdaemon monitors services','hdbnameserver owns topology and SYSTEMDB','hdbindexserver holds data and executes SQL','hdbcompileserver compiles procedures','hdbpreprocessor or hdbwebdispatcher'],
+ follow:[
+   {q:'How do you check their status from the Linux shell?',ans:'As <sid>adm, run sapcontrol -nr <NN> -function GetProcessList or HDB info.'}
+ ],
+ trap:'Confusing nameserver with indexserver as the process executing tenant SQL workloads.'},
+{id:'iq_s1_7',st:1,topic:'s1_proc',lvl:2,
+ q:'How do you determine the SQL port of SYSTEMDB and a tenant database, and connect via CLI?',
+ ans:'For an on-prem HANA system with instance number NN, SYSTEMDB listens on SQL port 3<NN>13, such as 30013 for instance 00. Tenant SQL ports are assigned dynamically starting typically at 3<NN>15, so I never assume a tenant port in a multi-tenant landscape. Instead, I connect to SYSTEMDB using hdbsql -i <NN> -d SYSTEMDB -u <user> and query M_SERVICES for SERVICE_NAME, PORT, and SQL_PORT. When scripting or running routine CLI checks, I prefer hdbuserstore keys so credentials are not exposed in shell history or process lists.',
+ must:['SYSTEMDB port 3<NN>13','tenant ports checked in M_SERVICES','hdbsql CLI with -i and -d','hdbuserstore to avoid plain credentials'],
+ follow:[
+   {q:'What changes for ports and OS commands in SAP HANA Cloud?',ans:'In HANA Cloud there is no OS access, no sapcontrol/HDB CLI, and clients connect over TLS on port 443 to the cloud endpoint.'}
+ ],
+ trap:'Assuming every tenant always uses port 30015 regardless of tenant creation order.'},
+{id:'iq_s1_8',st:1,topic:'s1_proc',lvl:3,
+ q:'During business hours, users on tenant PRD report connection failures while tenant QAS on the same HANA host is working fine. What do you do first?',
+ ans:'First, I triage the impact: confirm only PRD is affected while SYSTEMDB and QAS remain healthy, which immediately rules out restarting the entire HANA instance. Next, I preserve evidence before taking action by connecting to SYSTEMDB and checking M_DATABASES and M_SERVICES, and on the OS checking sapcontrol GetProcessList plus the latest PRD indexserver trace and crash/OOM files. Once I know whether PRD was cleanly stopped or crashed from an OOM or disk issue, I address any blocking condition first and then run the least destructive action: ALTER SYSTEM START DATABASE PRD from SYSTEMDB. After PRD starts, I verify M_SERVICES shows ACTIVE and confirm with the application team that user logins succeed. Finally, I document the root cause from the preserved traces, communicate status to stakeholders, and update alerts if an early warning was missed.',
+ must:['triage scope: isolate to PRD','do not restart whole HANA instance','preserve traces and check M_DATABASES / M_SERVICES','ALTER SYSTEM START DATABASE PRD from SYSTEMDB','verify app connectivity and document root cause'],
+ follow:[
+   {q:'What if PRD indexserver stays YELLOW in sapcontrol after you issue START DATABASE?',ans:'Check the indexserver
