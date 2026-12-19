@@ -141,7 +141,7 @@ function sbxRun(text){
       }
     }else{
       const r=sbxRunMission(st.m.cmds,s,x);
-      if(r) st.res={msg:r.msg,info:r.info};
+      if(r) st.res=r.cols?{cols:r.cols,rows:r.rows,notes:r.notes||[]}:{msg:r.msg,info:r.info};
       else if(/^(SELECT|WITH)\b/i.test(s)){
         const p=sbxPrepSelect(s);
         let r2;
