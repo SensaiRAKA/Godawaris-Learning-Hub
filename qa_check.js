@@ -4,7 +4,17 @@ const fs = require('fs');
 const vm = require('vm');
 
 const file = process.argv[2] || 'index.html';
-const html = fs.readFileSync(file, 'utf8');
+const path = require('path');
+const page = fs.readFileSync(file, 'utf8');
+// The app is split into a page shell plus local CSS and JS files. Read them all,
+// in page order, so every check below sees the whole app.
+const baseDir = path.dirname(file);
+const assetRe = /<(?:script src|link rel="stylesheet" href)="([^"]+)"/g;
+const assets = [...page.matchAll(assetRe)].map(a => a[1]).filter(u => !/^https?:/.test(u));
+const missing = assets.filter(u => !fs.existsSync(path.join(baseDir, u)));
+const assetText = Object.fromEntries(assets.filter(u => !missing.includes(u)).map(u => [u, fs.readFileSync(path.join(baseDir, u), 'utf8')]));
+const html = page + '\n' + Object.values(assetText).join('\n');
+const jsFiles = assets.filter(u => u.endsWith('.js'));
 let fails = 0;
 const pass = msg => console.log('[PASS] ' + msg);
 const fail = msg => { console.error('[FAIL] ' + msg); fails++; };
@@ -16,12 +26,14 @@ nonAscii === 0 ? pass('Source is 100% ASCII (' + html.length + ' bytes)') : fail
 !html.includes('\\u') ? pass('Zero \\u unicode escapes found') : fail('Found \\u unicode escapes');
 
 // 2. Extract and parse <script> using V8
-const m = html.match(/<script>([\s\S]*?)<\/script>/);
-if (!m) { fail('No <script> block found'); process.exit(1); }
-const script = m[1];
+missing.length === 0 ? pass('All ' + assets.length + ' linked CSS/JS files exist') : fail('Missing files: ' + missing.join(', '));
+const inline = page.match(/<script>([\s\S]*?)<\/script>/);
+const script = jsFiles.length ? jsFiles.map(u => assetText[u] || '').join('\n') : (inline ? inline[1] : '');
+if (!script) { fail('No JavaScript found (no <script src> files and no inline <script>)'); process.exit(1); }
 try {
+  for (const u of jsFiles) new vm.Script(assetText[u] || '', { filename: u });
   new vm.Script(script, { filename: file });
-  pass('JavaScript parses cleanly in V8 with zero syntax errors');
+  pass('JavaScript parses cleanly in V8 with zero syntax errors (' + (jsFiles.length || 1) + ' file(s))');
 } catch (e) {
   fail('JS syntax error: ' + e.message);
   process.exit(1);
