@@ -111,6 +111,7 @@ function sbxRunMission(list,s,x){
     const mm=s.match(h.re);
     if(mm){
       let r=h.run?h.run(x,mm):{msg:'Statement executed.'};
+      if(r===null) continue;
       if(r instanceof Error) throw r;
       if(typeof r==='string') r={msg:r};
       if(r&&r.err) throw r.err instanceof Error?r.err:sbxErr(r.err[0]===null?undefined:r.err[0],r.err[1]);
