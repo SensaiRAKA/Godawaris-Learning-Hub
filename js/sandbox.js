@@ -27,6 +27,10 @@ function sbxFlat(name){return name.replace(/\./g,'__');}
 function sbxCols(v){return Array.isArray(v.cols)?v.cols:v.cols.split(/\s*,\s*/);}
 function sbxSeed(SQL,m){
   const db=new SQL.Database();
+  /* HANA string functions that SQLite lacks */
+  db.create_function('LEFT',(v,n)=>v===null||v===undefined?null:String(v).slice(0,Math.max(0,n)));
+  db.create_function('RIGHT',(v,n)=>v===null||v===undefined?null:(n>0?String(v).slice(-n):''));
+  db.create_function('LOCATE',(h,n)=>h===null||n===null?null:String(h).indexOf(String(n))+1);
   const views=Object.assign({DUMMY:{cols:'DUMMY TEXT',rows:[['X']]}},m.views);
   Object.keys(views).forEach(n=>{
     const v=views[n], cols=sbxCols(v);
