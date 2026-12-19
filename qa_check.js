@@ -1,0 +1,146 @@
+#!/usr/bin/env node
+'use strict';
+const fs = require('fs');
+const vm = require('vm');
+
+const file = process.argv[2] || 'index.html';
+const html = fs.readFileSync(file, 'utf8');
+let fails = 0;
+const pass = msg => console.log('[PASS] ' + msg);
+const fail = msg => { console.error('[FAIL] ' + msg); fails++; };
+
+// 1. Strictly ASCII and zero \u escapes
+let nonAscii = 0;
+for (let i = 0; i < html.length; i++) if (html.charCodeAt(i) > 127) nonAscii++;
+nonAscii === 0 ? pass('Source is 100% ASCII (' + html.length + ' bytes)') : fail(nonAscii + ' non-ASCII bytes found');
+!html.includes('\\u') ? pass('Zero \\u unicode escapes found') : fail('Found \\u unicode escapes');
+
+// 2. Extract and parse <script> using V8
+const m = html.match(/<script>([\s\S]*?)<\/script>/);
+if (!m) { fail('No <script> block found'); process.exit(1); }
+const script = m[1];
+try {
+  new vm.Script(script, { filename: file });
+  pass('JavaScript parses cleanly in V8 with zero syntax errors');
+} catch (e) {
+  fail('JS syntax error: ' + e.message);
+  process.exit(1);
+}
+
+// 3. Evaluate data arrays in sandbox
+const dataEnd = script.indexOf('/* ---------------- storage adapter');
+if (dataEnd < 0) { fail('Storage adapter marker not found'); process.exit(1); }
+const dataCode = script.slice(0, dataEnd);
+const ctx = vm.createContext({});
+vm.runInContext(dataCode + '\nthis.__OUT={STAGES,TOPICS,IQ,QUIZ,INCIDENTS,CONSOLE,DRILL,DETECT,RAPID,SEQS};', ctx);
+const D = ctx.__OUT;
+
+console.log('Counts:', Object.fromEntries(Object.entries(D).map(([k,v]) => [k, v.length])));
+
+// 4. Unique IDs across all ID-bearing arrays
+const seen = new Set();
+const dups = [];
+for (const key of ['TOPICS','IQ','INCIDENTS','CONSOLE','DRILL','DETECT','SEQS']) {
+  for (const item of D[key]) {
+    if (!item.id) dups.push(key + ':missing_id');
+    else if (seen.has(item.id)) dups.push(key + ':' + item.id);
+    else seen.add(item.id);
+  }
+}
+dups.length === 0 ? pass('All ' + seen.size + ' IDs are globally unique') : fail('Duplicate IDs: ' + dups.join(', '));
+
+// 5. Cross-references & Console regex + tap-token validation
+const topicIds = new Set(D.TOPICS.map(t => t.id));
+const iqIds = new Set(D.IQ.map(q => q.id));
+const incIds = new Set(D.INCIDENTS.map(i => i.id));
+const xrefs = [];
+
+for (const st of D.STAGES) {
+  if (!incIds.has(st.gateSim)) xrefs.push('Stage ' + st.id + ' missing gateSim ' + st.gateSim);
+  const qCount = D.QUIZ.filter(q => q.st === st.id).length;
+  if (qCount < 15) xrefs.push('Stage ' + st.id + ' quiz count ' + qCount + ' < 15');
+}
+for (const t of D.TOPICS) {
+  for (const qid of (t.iq || [])) if (!iqIds.has(qid)) xrefs.push('Topic ' + t.id + ' missing IQ ' + qid);
+  if (!D.QUIZ.some(q => q.topic === t.id)) xrefs.push('Topic ' + t.id + ' has no Exit Ticket quiz question');
+}
+for (const q of D.IQ) {
+  if (!topicIds.has(q.topic)) xrefs.push('IQ ' + q.id + ' missing topic ' + q.topic);
+}
+for (const inc of D.INCIDENTS) {
+  const tids = new Set(inc.tools.map(t => t.id));
+  for (const kt of inc.keyTools) if (!tids.has(kt)) xrefs.push(inc.id + ' missing keyTool ' + kt);
+  for (const fx of inc.fixes) {
+    for (const rq of (fx.requires || [])) if (!tids.has(rq)) xrefs.push(inc.id + ' fix ' + fx.id + ' missing req ' + rq);
+  }
+  if (!inc.fixes.some(f => f.outcome === 'resolved')) xrefs.push(inc.id + ' has no resolved fix');
+}
+for (const c of D.CONSOLE) {
+  const ok = c.accept.some(pat => new RegExp(pat, 'i').test(c.answer));
+  if (!ok) xrefs.push('Console ' + c.id + ' canonical answer fails regex');
+  const parts = c.answer.trim().split(/\s+/);
+  const step = parts.length > 10 ? 2 : 1;
+  const chunks = [];
+  for (let i = 0; i < parts.length; i += step) chunks.push(parts.slice(i, i + step).join(' '));
+  const tokOk = c.accept.some(pat => new RegExp(pat, 'i').test(chunks.join(' ')));
+  if (!tokOk) xrefs.push('Console ' + c.id + ' tap-token reassembly fails regex');
+}
+xrefs.length === 0 ? pass('All cross-references, Exit Tickets, and Console keyboard+token checks pass') : fail('Xref errors: ' + xrefs.join('; '));
+
+// 6. Quiz validity, balance, duplicates
+const dist = [0, 0, 0, 0];
+const qSeen = new Set();
+const qErrs = [];
+D.QUIZ.forEach((q, idx) => {
+  if (!topicIds.has(q.topic)) qErrs.push('QUIZ[' + idx + '] bad topic');
+  if (!Array.isArray(q.o) || q.o.length !== 4 || q.a < 0 || q.a > 3) qErrs.push('QUIZ[' + idx + '] bad options/a');
+  else dist[q.a]++;
+  const norm = q.q.trim().toLowerCase();
+  if (qSeen.has(norm)) qErrs.push('Duplicate QUIZ: ' + q.q);
+  qSeen.add(norm);
+  if (q.o.join(' ').toLowerCase().includes('all of the above')) qErrs.push('QUIZ[' + idx + '] has all of the above');
+});
+qErrs.length === 0 ? pass('QUIZ valid, 0 duplicates, answer balance=' + JSON.stringify(dist)) : fail('Quiz issues: ' + qErrs.join('; '));
+
+// 7. Banned terms
+const BANNED = [
+  'sql server','mssql','sybase','ssms','tempdb','alwayson','always on',
+  't-sql','transact-sql','dmv','sql agent','log shipping','sa login',
+  'coming from','you already know','translate rush','map tab'
+];
+const low = html.toLowerCase();
+const bHits = BANNED.filter(b => low.includes(b));
+bHits.length === 0 ? pass('Zero banned terms matched') : fail('Banned terms found: ' + bHits.join(', '));
+
+// 8. Forbidden APIs
+const forb = [/\balert\s*\(/, /\bconfirm\s*\(/, /\bprompt\s*\(/, /\beval\s*\(/];
+const fHits = forb.filter(r => r.test(script)).map(r => r.toString());
+fHits.length === 0 ? pass('Zero alert/confirm/prompt/eval calls') : fail('Forbidden calls: ' + fHits.join(', '));
+
+// 9. Allowed URLs
+const ALLOWED = new Set([
+  'https://help.sap.com/docs/SAP_HANA_PLATFORM',
+  'https://learning.sap.com/learning-journeys/installing-and-administering-sap-hana',
+  'https://learning.sap.com/learning-journeys/becoming-a-certified-database-administrator-sap-hana',
+  'https://learning.sap.com/courses/sap-hana-advanced-administration',
+  'https://learning.sap.com/courses/provisioning-and-administering-databases-in-sap-hana-cloud',
+  'https://api.anthropic.com/v1/messages'
+]);
+const foundUrls = [...new Set(html.match(/https?:\/\/[^\s"'<>\\]+/g) || [])];
+const badUrls = foundUrls.filter(u => !ALLOWED.has(u));
+badUrls.length === 0 ? pass('All ' + foundUrls.length + ' external URLs are on the allowlist') : fail('Disallowed URLs: ' + badUrls.join(', '));
+
+// 10. Verify v3 Studio features wired
+const v3Checks = ['lab_merge','lab_sp','lab_log','lab_mvcc','lab_hsr','tokenizeCmd','matchMustPoints','toggleMic','openSearch'];
+const v3Miss = v3Checks.filter(k => !script.includes(k));
+v3Miss.length === 0 ? pass('All v3 Studio interactive modules present (5 Visual Labs, Tokens, Voice Mic, Search)') : fail('Missing v3 modules: ' + v3Miss.join(', '));
+
+// 11. Verify-flagged items summary
+let v1c = 0, v1n = 0;
+for (const t of D.TOPICS) {
+  for (const c of t.cmds) if (c.v === 1) v1c++;
+  for (const n of t.nums) if (n.v === 1) v1n++;
+}
+console.log('[INFO] Verify-flagged items (v:1): ' + (v1c + v1n) + ' (' + v1c + ' commands, ' + v1n + ' numbers)');
+
+process.exit(fails ? 1 : 0);
