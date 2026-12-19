@@ -6,7 +6,7 @@
    ========================================================================== */
 let SBX=null, SBX_ENGINE=null, SBX_LOADING=null;
 const SBX_SQL_START=/^(SELECT|WITH|ALTER|MERGE|UNLOAD|LOAD|CREATE|DROP|GRANT|REVOKE|BACKUP|RECOVER|CALL|INSERT|UPDATE|DELETE|UPSERT|REPLACE|SET|EXPLAIN|TRUNCATE|IMPORT|EXPORT|RENAME|COMMIT|ROLLBACK|CONNECT)\b/i;
-const SBX_TOOLS=/^(sapcontrol|HDB|hdbnsutil|hdbcons|hdbbackupcheck|hdbbackupdiag|hdbuserstore|hdbsql|hdblcm|hdbsr_check_log_retention|saptune|sapconf|cat|grep|ls|df|du|free|top|ps|cdtrace|cdhdb|cdglo|cdexe|cd|crm|crm_mon|SAPHanaSR-showAttr|SAPHanaSR-ShowAttr|numactl|lscpu|sysctl|tail|less|python|btc-cli|cf|ssh|systemctl|xfs_info|mount|lsblk|uptime|hdbalm|sapgenpse|sapcar|hdbtablecheck|hdbcli)$/;
+const SBX_TOOLS=/^(sapcontrol|HDB|hdbnsutil|hdbcons|hdbbackupcheck|hdbbackupdiag|hdbuserstore|hdbsql|hdblcm|hdbsr_check_log_retention|saptune|sapconf|cat|grep|ls|df|du|free|top|ps|cdtrace|cdhdb|cdglo|cdexe|cd|crm|crm_mon|SAPHanaSR-showAttr|SAPHanaSR-ShowAttr|numactl|lscpu|sysctl|tail|less|python|btc-cli|cf|ssh|systemctl|xfs_info|mount|lsblk|uptime|hdbalm|sapgenpse|sapcar|hdbtablecheck|hdbcli|su|sudo|whoami|exit|hostname)$/;
 
 function sbxLoadEngine(){
   if(SBX_ENGINE) return Promise.resolve(SBX_ENGINE);
@@ -251,7 +251,7 @@ function sbxRender(){
     if(r.err){
       res='<div class="sbx-err">'+(r.err.hana!==undefined?'SAP DBTech JDBC: ['+r.err.hana+']: ':'')+esc(r.err.message)+'</div>';
     }else if(r.shell!==undefined){
-      res='<div class="sbx-term'+(r.info?' info':'')+'"><div class="sbx-prompt">'+esc(r.prompt||'prdadm@hana01:/usr/sap/PRD/HDB00>')+' '+esc(r.shell)+'</div><pre>'+esc(r.out||'')+'</pre></div>';
+      res='<div class="sbx-term'+(r.info?' info':r.bad?' bad':'')+'"><div class="sbx-prompt">'+esc(r.prompt||'prdadm@hana01:/usr/sap/PRD/HDB00>')+' '+esc(r.shell)+'</div><pre>'+esc(r.out||'')+'</pre></div>';
     }else if(r.msg){
       res='<div class="sbx-ok'+(r.info?' info':'')+'">'+esc(r.msg)+'</div>';
     }else{
