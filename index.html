@@ -54,6 +54,7 @@
 
       <div class="home-eb"><span class="eyebrow">Continue</span></div>
       <div id="homeResume"></div>
+      <div id="homeDiag"></div>
 
       <div class="home-eb"><span class="eyebrow">Focus today &middot; 3 weakest</span><button class="linkbtn" id="homeHeatBtn">Heat map &rarr;</button></div>
       <div class="focus-row" id="homeFocus"></div>
@@ -155,6 +156,7 @@
         <div class="eyebrow">Gates &amp; Spaced Repetition</div>
         <h2>Quiz &amp; Mock</h2>
         <p class="sub">Pass each stage gate quiz (70%+) alongside its gate war room to unlock the next stage, or run the 40-question timed mock.</p>
+        <div id="quizDiag"></div>
         <div id="quizDueCard" class="card" style="display:none"></div>
         <div class="sgrid" id="quizGrid"></div>
       </div>
@@ -182,6 +184,12 @@
           </div>
         </div>
       </div>
+    </main>
+
+    <!-- LEVEL CHECK VIEW (js/diag.js) -->
+    <main class="view" id="view-diag">
+      <div id="dgHome"></div>
+      <div id="dgRun" style="display:none"></div>
     </main>
 
     <!-- COACH VIEW -->
@@ -252,6 +260,7 @@
 <script src="js/data/sbx/stage6.js"></script>
 <script src="js/data/sbx/stage7.js"></script>
 <script src="js/data/sbx/stage8.js"></script>
+<script src="js/diag.js"></script>
 <script src="js/app.js"></script>
 <script src="js/sandbox.js"></script>
 </body>
