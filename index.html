@@ -24,7 +24,7 @@
 }
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 html{font-size:16px}
-body{background:radial-gradient(circle at 15% 0%,#0E222B 0%,var(--bg) 52%);background-attachment:fixed;
+body{background:var(--bg);
   color:var(--ink);font-family:var(--sans);line-height:1.5;overflow-x:hidden;
   padding-bottom:calc(78px + env(safe-area-inset-bottom))}
 a{color:var(--petrol);text-decoration:none}
@@ -57,17 +57,10 @@ input,textarea,select{font-family:inherit;color:var(--ink)}
 .view.on{display:block}
 
 @media (min-width:1080px){
-  body{padding-bottom:24px}
-  .nav{display:none!important}
-  .studio{display:grid;grid-template-columns:252px minmax(0,1fr);gap:18px;padding:16px 18px 24px;align-items:start}
-  .rail-left{display:block;position:sticky;top:72px;max-height:calc(100vh - 88px);overflow-y:auto;padding-right:4px}
-  .view{max-width:860px;padding:4px 2px}
-  .chatbar{left:270px;right:18px;bottom:14px;border:1px solid var(--line);border-radius:14px;max-width:860px;margin:0 auto}
-}
-@media (min-width:1340px){
-  .studio{grid-template-columns:252px minmax(0,1fr) 292px}
-  .rail-right{display:block;position:sticky;top:72px;max-height:calc(100vh - 88px);overflow-y:auto;padding-left:2px}
-  .chatbar{right:326px}
+  .view{max-width:900px;padding:18px 4px}
+  .chatbar{left:18px;right:18px;border:1px solid var(--line);border-radius:14px;max-width:900px;margin:0 auto}
+  .nav{justify-content:center}
+  .nav button{max-width:150px}
 }
 
 .rail-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--rad);padding:12px;margin-bottom:12px}
@@ -368,7 +361,155 @@ h3{font-size:.98rem;font-weight:650;margin-bottom:6px}
   transform:translateY(-14px);opacity:0;pointer-events:none;transition:all .25s ease}
 .toast.on{transform:translateY(0);opacity:1}
 
-/* ---------- bottom nav (mobile) ---------- */
+
+/* ---------- app shell: app bar, home, doors, topic pager, coach button ---------- */
+.hdr-left{display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto}
+.appback{display:none;flex:0 0 auto;width:38px;height:38px;border-radius:11px;background:var(--surface2);border:1px solid var(--line);
+  color:var(--petrol);font-size:1.15rem;font-weight:700;align-items:center;justify-content:center}
+.appback:hover{border-color:var(--petrol)}
+.hdr-titles{min-width:0}
+.crumb{font-family:var(--mono);font-size:.6rem;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.apptitle{font-weight:700;font-size:.98rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body:not([data-route="home"]) .appback{display:inline-flex}
+body:not([data-route="home"]) .brand{display:none}
+body[data-route="home"] .crumb,body[data-route="home"] .apptitle{display:none}
+
+.stats-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:var(--surface);border:1px solid var(--line);
+  border-radius:16px;padding:10px 4px;margin-bottom:6px;box-shadow:var(--shadow)}
+.stat-cell{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:4px 2px;border-radius:10px;min-height:54px}
+.stat-cell:hover{background:var(--surface2)}
+.stat-v{font-family:var(--mono);font-weight:750;font-size:1.05rem;line-height:1.1;white-space:nowrap}
+.stat-k{font-size:.58rem;color:var(--dim);text-transform:uppercase;letter-spacing:.07em;text-align:center}
+.xp-line{display:flex;justify-content:space-between;font-family:var(--mono);font-size:.62rem;color:var(--dim);padding:0 4px;margin-bottom:4px}
+.home-eb{display:flex;justify-content:space-between;align-items:center;margin:16px 0 7px}
+.home-eb .eyebrow{margin:0}
+.linkbtn{font-family:var(--mono);font-size:.64rem;letter-spacing:.08em;color:var(--petrol);text-transform:uppercase;min-height:32px}
+.resume{display:block;width:100%;text-align:left;border-radius:16px;padding:13px 14px;border:1px solid #6b5118;
+  background:linear-gradient(135deg,#382B0E 0%,var(--surface2) 100%);box-shadow:var(--shadow)}
+.resume-k{font-family:var(--mono);font-size:.6rem;letter-spacing:.12em;color:var(--gold);text-transform:uppercase}
+.resume-t{font-weight:700;font-size:.98rem;margin:3px 0 2px;line-height:1.3}
+.resume-m{font-size:.74rem;color:var(--muted)}
+.resume-bar{height:5px;background:#0b161c;border-radius:4px;margin-top:9px;overflow:hidden}
+.resume-bar i{display:block;height:100%;background:var(--gold);border-radius:4px}
+.focus-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.focus-card{display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:9px 10px;min-height:92px}
+.focus-card:hover{border-color:var(--petrol)}
+.focus-p{font-family:var(--mono);font-size:.58rem;letter-spacing:.06em;color:var(--warn)}
+.focus-t{font-size:.76rem;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.door-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.door{display:flex;flex-direction:column;justify-content:space-between;gap:16px;text-align:left;min-height:122px;padding:14px;
+  border-radius:18px;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow);transition:transform .12s ease}
+.door:active{transform:scale(.98)}
+.door svg{width:26px;height:26px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.door-t{font-weight:750;font-size:1rem;color:var(--ink);display:block}
+.door-m{font-size:.7rem;color:var(--muted);display:block;margin-top:2px;line-height:1.35}
+.door.d-learn{border-color:#1b6d77;background:linear-gradient(160deg,#0C3239 0%,var(--surface) 70%);color:var(--petrol)}
+.door.d-labs{border-color:#1f6b48;background:linear-gradient(160deg,#0D2C1F 0%,var(--surface) 70%);color:var(--ok)}
+.door.d-iv{border-color:#4b3c80;background:linear-gradient(160deg,#251D3D 0%,var(--surface) 70%);color:var(--purple)}
+.door.d-quiz{border-color:#6b5118;background:linear-gradient(160deg,#382B0E 0%,var(--surface) 70%);color:var(--gold)}
+.home-tools{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
+@media (min-width:760px){
+  .door-grid{grid-template-columns:repeat(4,1fr)}
+  .door{min-height:160px}
+  .stat-v{font-size:1.4rem}
+  .stat-k{font-size:.64rem}
+  .focus-t{font-size:.82rem}
+}
+
+.fab{position:fixed;right:16px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:27;display:none;align-items:center;gap:7px;
+  background:var(--petrol);color:#04252a;font-weight:750;font-size:.8rem;padding:0 16px;min-height:46px;border-radius:99px;
+  box-shadow:0 8px 22px rgba(0,0,0,.5)}
+@media (max-width:759px){.fab{padding:0;width:52px;height:52px;justify-content:center;font-size:0}.fab svg{width:22px!important;height:22px!important}}
+.fab svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+body[data-route="home"] .fab,body[data-route="learn"] .fab,body[data-route="labs"] .fab,
+body[data-route="interview"] .fab,body[data-route="quiz"] .fab{display:inline-flex}
+
+.tp-tabs{position:sticky;top:var(--hdr-h,62px);z-index:12;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;
+  margin:10px -14px 12px;padding:8px 14px;background:rgba(8,16,20,.94);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.tp-tabs::-webkit-scrollbar{display:none}
+.tp-tab{flex:0 0 auto;font-size:.74rem;padding:7px 12px;border-radius:99px;background:var(--surface2);color:var(--muted);border:1px solid var(--line);min-height:36px;white-space:nowrap}
+.tp-tab.on{background:var(--petrol);color:#04252a;font-weight:700;border-color:var(--petrol)}
+.tp-tab.done{color:var(--ink)}
+.tp-paged>.sec{display:none}
+.tp-paged>.sec.tp-cur{display:block}
+.tp-paged>.sec>.sec-head{display:none}
+.tp-paged>.sec>.sec-body{display:block}
+.tp-title{font-size:1.02rem;font-weight:700;color:var(--petrol);margin:2px 0 10px}
+.tp-nav{position:sticky;bottom:calc(62px + env(safe-area-inset-bottom));z-index:12;display:grid;grid-template-columns:1fr auto 1.6fr;gap:8px;
+  margin:14px -14px 0;padding:10px 14px;background:rgba(8,16,20,.95);backdrop-filter:blur(10px);border-top:1px solid var(--line)}
+#topicDetail #backLearn{display:none}
+.tp-tab.on{background:var(--accent);border-color:var(--accent)}
+.tp-nav button{min-height:48px;border-radius:13px;font-weight:700;font-size:.82rem;background:var(--surface2);border:1px solid var(--line);padding:0 12px}
+.tp-nav .tp-next{background:var(--gold);color:#241a02;border-color:var(--gold)}
+.tp-nav button:disabled{opacity:.35}
+.tp-nav .tp-coach{color:var(--petrol)}
+.tp-count{font-family:var(--mono);font-size:.62rem;color:var(--dim);text-align:center;margin-top:-2px}
+
+
+/* ---------- living sky: time of day + section accent ---------- */
+body{--accent:var(--petrol)}
+body[data-sec="learn"]{--accent:#1FB6C6}
+body[data-sec="labs"]{--accent:#3DD68C}
+body[data-sec="interview"]{--accent:#A78BFA}
+body[data-sec="quiz"]{--accent:#F2B01E}
+body[data-sec="coach"]{--accent:#5BC8F5}
+.sky{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;transition:background 1.2s ease;
+  background:linear-gradient(180deg,#0b1630 0%,#081014 60%)}
+.sky::before{content:"";position:absolute;border-radius:50%;transition:all 1.2s ease;opacity:.55;filter:blur(18px);transform:scale(1.8)}
+.sky::after{content:"";position:absolute;inset:0;opacity:0;transition:opacity 1.2s ease;
+  background-image:radial-gradient(1.4px 1.4px at 12% 8%,#fff 50%,transparent 51%),radial-gradient(1px 1px at 28% 18%,#cfe8ff 50%,transparent 51%),
+  radial-gradient(1.6px 1.6px at 46% 5%,#fff 50%,transparent 51%),radial-gradient(1px 1px at 63% 14%,#fff 50%,transparent 51%),
+  radial-gradient(1.2px 1.2px at 80% 24%,#e7f2ff 50%,transparent 51%),radial-gradient(1px 1px at 91% 9%,#fff 50%,transparent 51%),
+  radial-gradient(1px 1px at 7% 28%,#fff 50%,transparent 51%),radial-gradient(1.3px 1.3px at 38% 30%,#dbe9ff 50%,transparent 51%),
+  radial-gradient(1px 1px at 55% 26%,#fff 50%,transparent 51%),radial-gradient(1px 1px at 72% 34%,#fff 50%,transparent 51%),
+  radial-gradient(1.2px 1.2px at 22% 38%,#fff 50%,transparent 51%),radial-gradient(1px 1px at 86% 40%,#fff 50%,transparent 51%)}
+.sky-glow{position:absolute;left:-30%;right:-30%;bottom:-25%;height:70%;opacity:.16;transition:background .6s ease;
+  background:radial-gradient(ellipse at 50% 100%,var(--accent) 0%,transparent 62%)}
+.sky-hill{position:absolute;left:0;right:0;bottom:0;height:22vh;opacity:.5;
+  background:radial-gradient(120% 100% at 20% 100%,#0a1a20 40%,transparent 41%),radial-gradient(110% 90% at 85% 100%,#0c1f26 42%,transparent 43%)}
+body.sky-dawn .sky{background:linear-gradient(180deg,#2a2145 0%,#6b3a4c 16%,#a8604a 26%,#2a2630 44%,#0b1318 68%,#081014 100%)}
+body.sky-dawn .sky::before{width:110px;height:110px;right:14%;top:21%;background:radial-gradient(circle,#ffd9a0 0%,#ffb070 45%,rgba(255,160,100,0) 70%)}
+body.sky-dawn .sky::after{opacity:.35}
+body.sky-day .sky{background:linear-gradient(180deg,#0e5a7e 0%,#1a7896 14%,#2a8aa0 22%,#103644 44%,#0a1a21 66%,#081014 100%)}
+body.sky-day .sky::before{width:90px;height:90px;right:10%;top:7%;background:radial-gradient(circle,#fffbe6 0%,#ffe27a 38%,rgba(255,220,110,.25) 55%,rgba(255,220,110,0) 72%)}
+body.sky-evening .sky{background:linear-gradient(180deg,#25183d 0%,#5c2a4a 14%,#c0583a 25%,#3a2228 42%,#0d1318 66%,#081014 100%)}
+body.sky-evening .sky::before{width:120px;height:120px;left:10%;top:20%;background:radial-gradient(circle,#ffd08a 0%,#ff8a4a 42%,rgba(255,110,60,0) 70%)}
+body.sky-evening .sky::after{opacity:.25}
+body.sky-night .sky{background:linear-gradient(180deg,#040817 0%,#0a1430 20%,#0c1a2e 40%,#081014 70%)}
+body.sky-night .sky::before{display:none;width:54px;height:54px;right:12%;top:8%;background:radial-gradient(circle at 38% 38%,#f4f1e4 0%,#d9d4c0 55%,rgba(217,212,192,0) 72%);
+  box-shadow:0 0 50px 10px rgba(220,225,255,.14)}
+body.sky-night .sky::after{opacity:.9}
+.hdr{background:rgba(6,12,16,.72)!important}
+body:not([data-route="home"]) .appback{color:var(--accent)}
+.apptitle{color:var(--ink)}
+.membar>i{background:linear-gradient(90deg,var(--accent),var(--gold))}
+.view h2{color:var(--ink)}
+.greet{display:flex;align-items:center;gap:12px;margin:4px 2px 12px}
+.greet-ic{width:44px;height:44px;flex:0 0 auto}
+.greet-h{font-size:1.25rem;font-weight:750;letter-spacing:-.01em;text-shadow:0 2px 12px rgba(0,0,0,.45)}
+.greet-s{font-size:.8rem;color:#d4e3e8;text-shadow:0 1px 8px rgba(0,0,0,.5)}
+#view-home{padding-bottom:84px}
+.view .eyebrow,.view .sub,.xp-line{color:#bccdd5;text-shadow:0 1px 6px rgba(0,0,0,.75)}
+
+
+/* ---------- easier reading: idea cards, stepper, highlighted terms ---------- */
+.tp-paged .idea{position:relative;background:var(--surface2);border:1px solid var(--line);border-left:3px solid var(--accent);
+  border-radius:12px;padding:11px 12px 11px 14px;margin-bottom:9px;font-size:.86rem;line-height:1.6;color:#cfdde3}
+.tp-paged .idea .lead{display:block;color:var(--ink);font-weight:650;font-size:.93rem;line-height:1.45;margin-bottom:4px}
+.tp-paged .idea-n{position:absolute;top:-9px;right:10px;font-family:var(--mono);font-size:.58rem;letter-spacing:.1em;color:var(--accent);
+  background:var(--bg);border:1px solid var(--line);border-radius:99px;padding:1px 7px}
+.tp-paged ol.stepper{list-style:none;counter-reset:stp;padding:0;margin:0}
+.tp-paged ol.stepper>li{counter-increment:stp;position:relative;padding:0 0 16px 42px;font-size:.86rem;line-height:1.55;color:#cfdde3}
+.tp-paged ol.stepper>li::before{content:counter(stp);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;
+  background:var(--accent);color:#06161a;font-weight:800;font-size:.8rem;display:flex;align-items:center;justify-content:center}
+.tp-paged ol.stepper>li::after{content:"";position:absolute;left:13px;top:30px;bottom:2px;width:2px;background:var(--line)}
+.tp-paged ol.stepper>li:last-child::after{display:none}
+.tp-paged ol.stepper>li .lead{display:block;color:var(--ink);font-weight:650}
+code.term{font-family:var(--mono);font-size:.84em;background:#0a1a20;color:#9fe7ef;border:1px solid #1b3b46;border-radius:6px;padding:0 4px;white-space:normal;word-break:break-word}
+.numhl{color:var(--gold-bright);font-weight:650;white-space:nowrap}
+.tp-meta{font-family:var(--mono);font-size:.62rem;letter-spacing:.08em;color:var(--dim);text-transform:uppercase;margin:-6px 0 10px}
+
+/* ---------- bottom nav ---------- */
 .nav{position:fixed;left:0;right:0;bottom:0;z-index:26;display:flex;background:rgba(8,16,20,.97);
   backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
 .nav button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--dim);
@@ -384,16 +525,23 @@ h3{font-size:.98rem;font-weight:650;margin-bottom:6px}
 </head>
 <body>
 
+<div class="sky" aria-hidden="true"><div class="sky-hill"></div><div class="sky-glow"></div></div>
 <div class="toast" id="xpToast"></div>
 
-<header class="hdr">
+<header class="hdr" id="appHdr">
   <div class="hdr-inner">
     <div class="hdr-row">
-      <div class="brand"><b>Godawari</b> &middot; SAP HANA Studio v3</div>
+      <div class="hdr-left">
+        <button class="appback" id="appBack" aria-label="Back">&larr;</button>
+        <div class="hdr-titles">
+          <div class="brand"><b>Godawari</b> &middot; SAP HANA Studio</div>
+          <div class="crumb" id="appCrumb"></div>
+          <div class="apptitle" id="appTitle"></div>
+        </div>
+      </div>
       <div class="hdr-tools">
         <span class="streak-pill" id="hdrStreak">STREAK 1D</span>
         <button class="hdr-btn" id="openSearchBtn" title="Search all topics, commands &amp; questions (/)">FIND</button>
-        <div class="hdr-pct" id="hdrPct">0%</div>
       </div>
     </div>
     <div class="membar"><i id="memFill"></i></div>
@@ -401,109 +549,96 @@ h3{font-size:.98rem;font-weight:650;margin-bottom:6px}
 </header>
 
 <div class="studio">
-  <!-- ================= DESKTOP LEFT RAIL ================= -->
-  <aside class="rail-left">
-    <div class="rail-card">
-      <div class="eyebrow">Navigation</div>
-      <div class="rail-nav" id="railNav">
-        <button data-v="learn" class="on"><span>Learn &amp; Labs</span><span class="pill">40</span></button>
-        <button data-v="sims"><span>War Room &amp; Sims</span><span class="pill">184</span></button>
-        <button data-v="interview"><span>Voice Interview</span><span class="pill">160</span></button>
-        <button data-v="quiz"><span>Quizzes &amp; Mock</span><span class="pill">200</span></button>
-        <button data-v="coach"><span>AI SME Coach</span><span class="pill">AI</span></button>
-      </div>
-      <button class="btn gold full sm" id="railCramBtn" style="margin-top:6px">15-Min Cram Sprint</button>
-    </div>
-    <div class="rail-card">
-      <div class="eyebrow">Stage Quick Jump</div>
-      <div id="railStages"></div>
-    </div>
-  </aside>
-
   <!-- ================= MAIN CENTER COLUMN ================= -->
   <div class="main-col">
 
-    <!-- LEARN VIEW -->
-    <main class="view on" id="view-learn">
-      <div id="learnHome">
-        <div class="hero-grid">
-          <div class="kpi"><span class="kpi-k">XP &amp; Rank</span><span class="kpi-v gold" id="stXP">LV 1</span><span class="kpi-s" id="stRank">HANA Observer</span></div>
-          <div class="kpi"><span class="kpi-k">Mastered Topics</span><span class="kpi-v petrol" id="stTopics">0 / 40</span><span class="kpi-s" id="stSeen">0 reviewed</span></div>
-          <div class="kpi"><span class="kpi-k">War Rooms Passed</span><span class="kpi-v ok" id="stInc">0 / 24</span><span class="kpi-s" id="stLabs">0 / 5 visual labs</span></div>
-          <div class="kpi"><span class="kpi-k">Spaced Rep &amp; Badges</span><span class="kpi-v" id="stDue">0 due</span><span class="kpi-s" id="stBadges">no badges yet</span></div>
-        </div>
+    <!-- HOME VIEW -->
+    <main class="view on" id="view-home">
+      <div class="greet">
+        <svg class="greet-ic" id="greetIc" viewBox="0 0 48 48" aria-hidden="true"></svg>
+        <div><div class="greet-h" id="greetH">Hello</div><div class="greet-s" id="greetS"></div></div>
+      </div>
+      <div class="stats-strip">
+        <button class="stat-cell" data-v="learn"><span class="stat-v" style="color:var(--gold-bright)" id="hsLv">LV 1</span><span class="stat-k">Rank</span></button>
+        <button class="stat-cell" data-v="learn"><span class="stat-v" style="color:var(--petrol)" id="hsTopics">0/40</span><span class="stat-k">Topics</span></button>
+        <button class="stat-cell" data-simcat="inc"><span class="stat-v" style="color:var(--ok)" id="hsInc">0/24</span><span class="stat-k">War rooms</span></button>
+        <button class="stat-cell" id="hsDueBtn"><span class="stat-v" id="hsDue">0</span><span class="stat-k">Due</span></button>
+      </div>
+      <div class="xp-line"><span id="hsRank">HANA Observer</span><span id="hsXp">0 XP</span></div>
 
-        <div id="spineLearn"></div>
+      <div class="home-eb"><span class="eyebrow">Continue</span></div>
+      <div id="homeResume"></div>
 
-        <div class="card gold-glow">
-          <div class="eyebrow">High-Yield Interview Sprint</div>
-          <h3>15-Minute Pre-Interview Cram Mode</h3>
-          <p class="meta-txt" style="margin-bottom:8px">Pulls your bookmarked items, weakest L2/L3 interview questions, and Rapid Fire traps into one focused 15-minute loop.</p>
-          <div class="btnrow" style="margin-top:4px">
-            <button class="btn gold sm" id="startCramBtn">Launch 15-Min Cram</button>
-            <button class="btn ghost sm" id="startDueBtn" style="display:none">Review Due Queue</button>
-            <button class="btn ghost sm" id="openBookmarksBtn">Bookmarks (<span id="bmCount">0</span>)</button>
-          </div>
-        </div>
+      <div class="home-eb"><span class="eyebrow">Focus today &middot; 3 weakest</span><button class="linkbtn" id="homeHeatBtn">Heat map &rarr;</button></div>
+      <div class="focus-row" id="homeFocus"></div>
 
-        <div class="card glow">
-          <div class="eyebrow">Interactive Internals Sandboxes</div>
-          <h3>Visual SAP HANA Labs (Break It &amp; Fix It)</h3>
-          <p class="meta-txt">Simulate Delta Merge RAM doubling, Savepoint Critical Phases, /hana/log lockups, MVCC version leaks, and HSR split-brain live.</p>
-          <div class="lab-strip" id="labStrip"></div>
-        </div>
+      <div class="home-eb"><span class="eyebrow">Where to?</span></div>
+      <div class="door-grid">
+        <button class="door d-learn" data-v="learn"><svg viewBox="0 0 24 24"><path d="M2 5h7a3 3 0 013 3v12a2 2 0 00-2-2H2zM22 5h-7a3 3 0 00-3 3v12a2 2 0 012-2h8z"/></svg><span><span class="door-t">Learn</span><span class="door-m" id="dmLearn">8 stages &middot; 40 topics</span></span></button>
+        <button class="door d-labs" data-v="sims"><svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg><span><span class="door-t">Labs &amp; War Room</span><span class="door-m" id="dmLabs">5 labs &middot; 24 incidents</span></span></button>
+        <button class="door d-iv" data-v="interview"><svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3zM19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg><span><span class="door-t">Interview Prep</span><span class="door-m" id="dmIv">160 Qs &middot; 15-min cram</span></span></button>
+        <button class="door d-quiz" data-v="quiz"><svg viewBox="0 0 24 24"><path d="M9 11l3 3 7-8M20 12v6a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h9"/></svg><span><span class="door-t">Quiz &amp; Mock</span><span class="door-m" id="dmQuiz">Stage gates &middot; 40-Q mock</span></span></button>
+      </div>
+      <div class="home-tools">
+        <button class="btn ghost sm" id="openBookmarksBtn">Bookmarks (<span id="bmCount">0</span>)</button>
+        <button class="btn ghost sm" id="startCramBtn">15-min cram</button>
+      </div>
 
-        <div class="card">
-          <div class="eyebrow">Today's Adaptive Plan</div>
-          <h3>3 Weakest Topics</h3>
-          <div id="todayPlan"></div>
+      <div class="footer">
+        Godawari's SAP HANA Mastery Studio &middot; v3.1<br><br>
+        <button class="btn ghost sm" id="resetInitBtn">Reset all progress</button>
+        <div class="reset-confirm" id="resetConfirm">
+          <p style="font-size:.8rem;color:#ffb4b6;margin-bottom:8px">Wipe all progress, quiz scores, war rooms, visual labs, bookmarks, Leitner queue, XP, and chat?</p>
           <div class="btnrow">
-            <button class="btn ghost sm" id="toggleHeat">Toggle Readiness Heat Map</button>
-          </div>
-          <div id="heatWrap" style="display:none;margin-top:10px">
-            <div class="eyebrow">40-Topic Readiness Heat Map</div>
-            <div class="hmap" id="heatMap"></div>
-          </div>
-        </div>
-
-        <div class="eyebrow" style="margin-top:14px">Curriculum Stages (1 to 8)</div>
-        <div id="stageList"></div>
-
-        <div class="footer">
-          Godawari's SAP HANA Mastery Studio &middot; v3.0 (glh-v2 compatible)<br><br>
-          <button class="btn ghost sm" id="resetInitBtn">Reset all progress</button>
-          <div class="reset-confirm" id="resetConfirm">
-            <p style="font-size:.8rem;color:#ffb4b6;margin-bottom:8px">Wipe all progress, quiz scores, war rooms, visual labs, bookmarks, Leitner queue, XP, and chat?</p>
-            <div class="btnrow">
-              <button class="btn ghost sm" id="resetCancel">Cancel</button>
-              <button class="btn danger sm" id="resetDo">Confirm wipe</button>
-            </div>
+            <button class="btn ghost sm" id="resetCancel">Cancel</button>
+            <button class="btn danger sm" id="resetDo">Confirm wipe</button>
           </div>
         </div>
       </div>
+    </main>
+
+    <!-- LEARN VIEW -->
+    <main class="view" id="view-learn">
+      <div id="learnHome">
+        <h2>Learn</h2>
+        <p class="sub">8 stages, read in order. Each stage unlocks when you pass its gate quiz and gate war room at 70%.</p>
+        <div class="btnrow" style="margin-top:0;margin-bottom:10px">
+          <button class="btn ghost sm" id="toggleHeat">Readiness heat map</button>
+          <button class="btn ghost sm" data-bmopen="1">Bookmarks</button>
+        </div>
+        <div id="heatWrap" style="display:none;margin-bottom:12px">
+          <div class="eyebrow">40-Topic Readiness Heat Map</div>
+          <div class="hmap" id="heatMap"></div>
+        </div>
+        <div id="stageList"></div>
+      </div>
 
       <div id="topicDetail" style="display:none"></div>
-      <div id="labDetail" style="display:none"></div>
     </main>
 
     <!-- SIMS VIEW -->
     <main class="view" id="view-sims">
       <div id="simsHome">
-        <div class="eyebrow">Pressure Practice &amp; Visual Labs</div>
-        <h2>War Room, Labs &amp; Drills</h2>
-        <p class="sub">Run live P1 war rooms with reactive gauges, build SQL/OS commands with tap tokens or keyboard, and test internals visually.</p>
+        <h2>Labs &amp; War Room</h2>
+        <p class="sub">Break-it-and-fix-it labs, live P1 war rooms, command drills and runbook games.</p>
         <div id="spineSims"></div>
         <div class="sgrid" id="simsHubGrid"></div>
         <div id="simsSubList"></div>
+        <div class="card" style="margin-top:12px">
+          <div class="eyebrow">Command Cheat Sheet</div>
+          <input class="cheat-in" id="cheatFilter" placeholder="Filter M_ views, HSR, backup..." autocomplete="off">
+          <div id="cheatList"></div>
+        </div>
       </div>
       <div id="simsRun" style="display:none"></div>
+      <div id="labDetail" style="display:none"></div>
     </main>
 
     <!-- INTERVIEW MOCK VIEW -->
     <main class="view" id="view-interview">
       <div id="ivHome">
         <div class="eyebrow">Senior / SME Spoken Prep</div>
-        <h2>Voice Interview Studio</h2>
+        <h2>Interview Prep</h2>
         <p class="sub">Speak your answer aloud using the live browser mic (or type bullets), get automatic rubric point matching, then handle the follow-up.</p>
         <div id="spineIv"></div>
         <div class="card">
@@ -532,7 +667,7 @@ h3{font-size:.98rem;font-weight:650;margin-bottom:6px}
     <main class="view" id="view-quiz">
       <div id="quizHome">
         <div class="eyebrow">Gates &amp; Spaced Repetition</div>
-        <h2>Quizzes &amp; Timed Mock</h2>
+        <h2>Quiz &amp; Mock</h2>
         <p class="sub">Pass each stage gate quiz (70%+) alongside its gate war room to unlock the next stage, or run the 40-question timed mock.</p>
         <div id="quizDueCard" class="card" style="display:none"></div>
         <div class="sgrid" id="quizGrid"></div>
@@ -580,19 +715,6 @@ h3{font-size:.98rem;font-weight:650;margin-bottom:6px}
 
   </div>
 
-  <!-- ================= DESKTOP RIGHT RAIL ================= -->
-  <aside class="rail-right">
-    <div id="spineRight"></div>
-    <div class="rail-card">
-      <div class="eyebrow">Command Cheat Sheet</div>
-      <input class="cheat-in" id="cheatFilter" placeholder="Filter M_ views, HSR, backup..." autocomplete="off">
-      <div id="cheatList"></div>
-    </div>
-    <div class="rail-card">
-      <div class="eyebrow">Saved Bookmarks</div>
-      <div id="railBookmarks"><p class="meta-txt">Star any Topic or Interview Q to pin it here.</p></div>
-    </div>
-  </aside>
 </div>
 
 <!-- GLOBAL SEARCH MODAL -->
@@ -613,13 +735,15 @@ h3{font-size:.98rem;font-weight:650;margin-bottom:6px}
   <button class="send" id="chatSend">&uarr;</button>
 </div>
 
-<!-- MOBILE BOTTOM NAV -->
+<button class="fab" id="coachFab"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 01-8 8H5l-2 2V12a9 9 0 0118 0z"/></svg>Ask coach</button>
+
+<!-- BOTTOM NAV -->
 <nav class="nav">
-  <button data-v="learn" class="on"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 016.5 17H20M4 19.5V5.5A2.5 2.5 0 016.5 3H20v14H6.5A2.5 2.5 0 004 19.5z"/></svg>Learn</button>
-  <button data-v="sims"><svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>Sims</button>
+  <button data-v="home" class="on"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5"/></svg>Home</button>
+  <button data-v="learn"><svg viewBox="0 0 24 24"><path d="M2 5h7a3 3 0 013 3v12a2 2 0 00-2-2H2zM22 5h-7a3 3 0 00-3 3v12a2 2 0 012-2h8z"/></svg>Learn</button>
+  <button data-v="sims"><svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>Labs</button>
   <button data-v="interview"><svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3zM19 10v2a7 7 0 01-14 0v-2M12 19v4M8 23h8"/></svg>Interview</button>
   <button data-v="quiz"><svg viewBox="0 0 24 24"><path d="M9 11l3 3 7-8M20 12v6a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h9"/></svg>Quiz</button>
-  <button data-v="coach"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 01-8 8H5l-2 2V12a9 9 0 0118 0z"/></svg>Coach</button>
 </nav>
 
 <script>
@@ -1810,12 +1934,13 @@ function gotoView(v){
   $('view-'+v).classList.add('on');
   document.querySelectorAll('.nav button, #railNav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
   $('chatbar').classList.toggle('on',v==='coach');
+  if(v==='home'){renderHome();}
   if(v==='learn'){renderLearnHome();}
   if(v==='sims'){renderSimsHome();}
   if(v==='interview'){renderIvHome();}
   if(v==='quiz'){renderQuizHome();}
-  if(v==='coach'){renderChat();}
-  renderDesktopRails();
+  if(v==='coach'){renderChat();setRoute('/coach');}
+  renderHeaderStats();
   window.scrollTo(0,0);
 }
 
@@ -1883,9 +2008,9 @@ function renderLabStrip(){
 let LAB_ST=null;
 function openLab(id){
   clearTimers();
-  gotoView('learn');
-  $('learnHome').style.display='none';
-  $('topicDetail').style.display='none';
+  gotoView('sims');
+  $('simsHome').style.display='none';
+  $('simsRun').style.display='none';
   $('labDetail').style.display='block';
   if(id==='lab_merge') LAB_ST={id,part:false,coldUnloaded:false,phase:'idle',msg:'Host Effective Allocation Limit: 480 GB. Unpartitioned table BILLING.INVOICE_LINES has 95 GB Main1 + 26 GB Delta1 while Other Tables use 297 GB (Total Used: 418 GB / 62 GB free).'};
   if(id==='lab_sp') LAB_ST={id,mode:'normal',interval:300,msg:'Healthy baseline: savepoint flushes asynchronously every 300s, holding ConsistentChangeLock for just 0.35s.'};
@@ -2108,36 +2233,6 @@ function handleLabAction(act){
 function renderLearnHome(){
   $('learnHome').style.display='block';
   $('topicDetail').style.display='none';
-  $('labDetail').style.display='none';
-  const masteredCnt=Object.keys(S.mastered||{}).length;
-  const seenCnt=Object.keys(S.topics||{}).length;
-  const pct=TOPICS.length?Math.round(100*masteredCnt/TOPICS.length):0;
-  $('memFill').style.width=pct+'%';
-  $('hdrPct').textContent=pct+'%';
-  $('hdrStreak').textContent='STREAK '+(S.streak||1)+'D';
-  const xi=xpInfo();
-  $('stXP').textContent='LV '+xi.lv+' ('+(S.xp||0)+' XP)';
-  $('stRank').textContent=xi.name;
-  $('stTopics').textContent=masteredCnt+' / '+TOPICS.length;
-  $('stSeen').textContent=seenCnt+' opened';
-  const incPass=Object.values(S.inc||{}).filter(r=>r.best>=70).length;
-  $('stInc').textContent=incPass+' / '+INCIDENTS.length;
-  $('stLabs').textContent=Object.keys(S.labs||{}).length+' / '+VISUAL_LABS.length+' visual labs';
-  const due=dueQuizItems().length;
-  $('stDue').textContent=due+' due';
-  $('startDueBtn').style.display=due?'inline-flex':'none';
-  const bd=getBadges();
-  $('stBadges').textContent=bd.length?bd.slice(0,2).join(', ')+(bd.length>2?' +'+(bd.length-2):''):'earn your first badge';
-  $('bmCount').textContent=Object.keys(S.bookmarks||{}).filter(k=>S.bookmarks[k]).length;
-
-  renderLabStrip();
-
-  const ranked=TOPICS.map(t=>({t,s:topicScore(t.id)})).sort((a,b)=>a.s-b.s).slice(0,3);
-  $('todayPlan').innerHTML=ranked.map(x=>
-    '<div class="plan-item"><div class="plan-meta"><div class="plan-t">'+esc(x.t.t)+'</div>'
-    +'<div class="plan-s">Stage '+x.t.st+' &middot; Readiness '+x.s+'%</div></div>'
-    +'<button class="btn petrol sm" data-topic="'+x.t.id+'">Study</button></div>'
-  ).join('');
 
   $('heatMap').innerHTML=TOPICS.map(t=>{
     const s=topicScore(t.id), cls=s===0?'c0':s<50?'c1':s<80?'c2':'c3';
@@ -2175,7 +2270,6 @@ function renderLearnHome(){
       +(S.gates[st.id]==='skip'?'<span class="pill cfg">gate skipped</span>':'<button class="btn ghost sm" data-skipgate="'+st.id+'">Skip gate</button>')
       +'</div></div></div></section>';
   }).join('');
-  renderDesktopRails();
 }
 
 let EXIT_TICKET=null;
@@ -2251,6 +2345,7 @@ function openTopic(id){
 function renderSimsHome(){
   $('simsHome').style.display='block';
   $('simsRun').style.display='none';
+  $('labDetail').style.display='none';
   $('simsSubList').innerHTML='';
   $('simsHubGrid').innerHTML=
     '<button class="scard hi" data-simcat="inc"><span class="sn">5A &middot; WAR ROOM</span><span class="st">Incident Simulator</span><span class="ss">'+INCIDENTS.length+' live scenarios</span></button>'
@@ -2847,7 +2942,6 @@ async function ask(text){
 document.addEventListener('click',async ev=>{
   const t=ev.target.closest('button,a'); if(!t)return;
   if(t.dataset.v){gotoView(t.dataset.v);return;}
-  if(t.dataset.railstage){S.openStage=+t.dataset.railstage;gotoView('learn');return;}
   if(t.closest('.spine-head')){t.closest('.spine').classList.toggle('open');return;}
   if(t.dataset.sttoggle){const id=+t.dataset.sttoggle;S.openStage=(S.openStage===id)?null:id;renderLearnHome();return;}
   if(t.dataset.sectoggle){t.closest('.sec').classList.toggle('open');return;}
@@ -2855,12 +2949,17 @@ document.addEventListener('click',async ev=>{
   if(t.dataset.openiq){startInterview('single',t.dataset.openiq);return;}
   if(t.dataset.lab){openLab(t.dataset.lab);return;}
   if(t.dataset.labact){handleLabAction(t.dataset.labact);return;}
-  if(t.id==='backLearn'){clearTimers();renderLearnHome();return;}
+  if(t.id==='backLearn'||t.id==='appBack'){goBack();return;}
   if(t.dataset.iqtoggle){t.closest('.iq-item').classList.toggle('open');return;}
   if(t.dataset.skipgate){S.gates[+t.dataset.skipgate]='skip';save();renderLearnHome();return;}
   if(t.id==='toggleHeat'){const w=$('heatWrap');w.style.display=w.style.display==='none'?'block':'none';return;}
-  if(t.id==='startDueBtn'){startQuiz('due');return;}
-  if(t.id==='startCramBtn'||t.id==='railCramBtn'||t.id==='ivStartCram'){startInterview('cram');return;}
+  if(t.id==='hsDueBtn'){if(dueQuizItems().length)startQuiz('due');else gotoView('quiz');return;}
+  if(t.id==='homeHeatBtn'){gotoView('learn');$('heatWrap').style.display='block';return;}
+  if(t.id==='coachFab'){gotoView('coach');return;}
+  if(t.dataset.tpage!==undefined){showTopicPage(t.dataset.tpage);return;}
+  if(t.dataset.topiccoach){const tp=TOPICS.find(x=>x.id===t.dataset.topiccoach);gotoView('coach');if(tp){$('chatInput').value='Go deeper on '+tp.t+': ';$('chatInput').focus();}return;}
+  if(t.dataset.bmopen){openSearch(':bookmarks');return;}
+  if(t.id==='startCramBtn'||t.id==='ivStartCram'){startInterview('cram');return;}
   if(t.id==='openSearchBtn'){openSearch('');return;}
   if(t.id==='openBookmarksBtn'){openSearch(':bookmarks');return;}
   if(t.id==='closeSearchBtn'){closeSearch();return;}
@@ -2872,7 +2971,7 @@ document.addEventListener('click',async ev=>{
     const k=t.dataset.bm; S.bookmarks[k]=!S.bookmarks[k]; save();
     t.classList.toggle('on',!!S.bookmarks[k]);
     t.textContent=S.bookmarks[k]?'STARRED':'+ STAR';
-    renderDesktopRails(); return;
+    renderHeaderStats(); return;
   }
   if(t.dataset.exopt!==undefined && EXIT_TICKET && !EXIT_TICKET.answered){
     EXIT_TICKET.answered=true;
@@ -2882,7 +2981,7 @@ document.addEventListener('click',async ev=>{
     if(!ok && btns[q.a]) btns[q.a].classList.add('right');
     if(ok && !S.mastered[EXIT_TICKET.tid]){S.mastered[EXIT_TICKET.tid]=true; addXP(25,'Topic Mastered!');}
     $('exitTicketMsg').innerHTML='<div class="expl">'+(ok?'Mastered! (+25 XP) ':'Review: ')+esc(q.x)+'</div>';
-    renderDesktopRails(); return;
+    renderHeaderStats(); return;
   }
   if(t.dataset.markmaster){
     const id=t.dataset.markmaster;
@@ -2893,10 +2992,10 @@ document.addEventListener('click',async ev=>{
   if(t.dataset.qstart!==undefined){startQuiz(t.dataset.qstart);return;}
   if(t.dataset.qopt!==undefined){answerQ(+t.dataset.qopt);return;}
   if(t.id==='qNext'){Q.i++;if(Q.i<Q.list.length)showQ();else finishQuiz();return;}
-  if(t.id==='qQuit'||t.id==='doneBack'){clearTimers();renderQuizHome();return;}
+  if(t.id==='qQuit'||t.id==='doneBack'){goBack();return;}
   if(t.id==='doneRetry'){startQuiz(Q.mode);return;}
   if(t.id==='qAsk'){const q=Q.list[Q.i];gotoView('coach');ask('Explain this SAP HANA question in depth: "'+q.q+'" Correct: "'+q.o[q.a]+'"');return;}
-  if(t.dataset.simcat){showSimList(t.dataset.simcat);return;}
+  if(t.dataset.simcat){if(!$('view-sims').classList.contains('on'))gotoView('sims');showSimList(t.dataset.simcat);return;}
   if(t.dataset.inc){startIncident(t.dataset.inc);return;}
   if(t.dataset.inctool){runIncTool(t.dataset.inctool);return;}
   if(t.dataset.incfix){runIncFix(t.dataset.incfix);return;}
@@ -2929,10 +3028,10 @@ document.addEventListener('click',async ev=>{
   if(t.id==='rfNext'){RF.i++;if(RF.i<RF.list.length)showRapid();else finishRapid();return;}
   if(t.dataset.seqid){startSeq(t.dataset.seqid);return;}
   if(t.dataset.sqtap!==undefined){const idx=+t.dataset.sqtap;if(idx===SQ.pos){SQ.pos++;}else{SQ.miss++;t.classList.add('no');}renderSeq();return;}
-  if(t.id==='simBack'){clearTimers();renderSimsHome();return;}
+  if(t.id==='simBack'){goBack();return;}
   if(t.id==='ivStartFiltered'){startInterview('filtered');return;}
   if(t.id==='ivStartLoop'){startInterview('loop');return;}
-  if(t.id==='ivBack'){renderIvHome();return;}
+  if(t.id==='ivBack'){goBack();return;}
   if(t.id==='ivMicBtn'){toggleMic();return;}
   if(t.id==='ivReveal'){clearTimers();IV.typed=$('ivTyped')?$('ivTyped').value:'';IV.rev=true;renderIvQ();return;}
   if(t.id==='ivNext'){
@@ -2954,7 +3053,7 @@ document.addEventListener('click',async ev=>{
   if(t.id==='resetCancel'){$('resetConfirm').classList.remove('on');return;}
   if(t.id==='resetDo'){
     S={topics:{},mastered:{},labs:{},bookmarks:{},quiz:{},mock:{best:0,attempts:0},inc:{},cli:{},drill:{},detect:{},seq:{},rapid:{best:0,bestStreak:0},gates:{},iv:{},leitner:{},chat:[],xp:0,openStage:1,streak:1,lastDay:todayKey()};
-    await store.set('glh-v2',S);$('resetConfirm').classList.remove('on');renderLearnHome();showToast('Progress reset cleanly');return;
+    await store.set('glh-v2',S);$('resetConfirm').classList.remove('on');renderHome();showToast('Progress reset cleanly');return;
   }
 });
 
@@ -2977,6 +3076,315 @@ document.addEventListener('keydown',ev=>{
 
 $('searchModal').addEventListener('click',ev=>{if(ev.target===$('searchModal')) closeSearch();});
 
+/* ==========================================================================
+   APP SHELL: HOME SCREEN, HASH ROUTER (BACK GESTURE), APP BAR, TOPIC PAGER
+   ========================================================================== */
+function renderHeaderStats(){
+  const masteredCnt=Object.keys(S.mastered||{}).length;
+  const pct=TOPICS.length?Math.round(100*masteredCnt/TOPICS.length):0;
+  $('memFill').style.width=pct+'%';
+  $('hdrStreak').textContent=(S.streak||1)+'D STREAK';
+  if($('bmCount')) $('bmCount').textContent=Object.keys(S.bookmarks||{}).filter(k=>S.bookmarks[k]).length;
+}
+
+function renderHome(){
+  const xi=xpInfo();
+  const masteredCnt=Object.keys(S.mastered||{}).length;
+  const incPass=Object.values(S.inc||{}).filter(r=>r.best>=70).length;
+  const due=dueQuizItems().length;
+  $('hsLv').textContent='LV '+xi.lv;
+  $('hsTopics').textContent=masteredCnt+'/'+TOPICS.length;
+  $('hsInc').textContent=incPass+'/'+INCIDENTS.length;
+  $('hsDue').textContent=due;
+  $('hsRank').textContent=xi.name;
+  $('hsXp').textContent=(S.xp||0)+' XP - '+(250-xi.into)+' to next level';
+
+  // Continue card: last topic opened, else the first unmastered topic
+  let last=S.last&&TOPICS.find(t=>t.id===S.last.id);
+  let h;
+  if(last){
+    const n=S.last.n||1, pg=Math.min((S.last.page||0)+1,n);
+    const st=STAGES.find(s=>s.id===last.st);
+    h='<button class="resume" data-topic="'+last.id+'"><div class="resume-k">Stage '+last.st+' &middot; '+esc(st?st.name:'')+'</div>'
+      +'<div class="resume-t">'+esc(last.t)+'</div>'
+      +'<div class="resume-m">Section '+pg+' of '+n+(S.last.name?' &middot; '+esc(S.last.name):'')+'</div>'
+      +'<div class="resume-bar"><i style="width:'+Math.round(100*pg/n)+'%"></i></div></button>';
+  }else{
+    const first=TOPICS.find(t=>!S.mastered[t.id])||TOPICS[0];
+    h='<button class="resume" data-topic="'+first.id+'"><div class="resume-k">Start here &middot; Stage '+first.st+'</div>'
+      +'<div class="resume-t">'+esc(first.t)+'</div><div class="resume-m">'+first.min+' min &middot; tap to begin</div>'
+      +'<div class="resume-bar"><i style="width:0%"></i></div></button>';
+  }
+  $('homeResume').innerHTML=h;
+
+  // Focus: 3 weakest topics from unlocked stages
+  const pool=TOPICS.filter(t=>stageUnlocked(t.st));
+  const ranked=(pool.length?pool:TOPICS).map(t=>({t,s:topicScore(t.id)})).sort((a,b)=>a.s-b.s).slice(0,3);
+  $('homeFocus').innerHTML=ranked.map(x=>'<button class="focus-card" data-topic="'+x.t.id+'">'
+    +'<span class="focus-p">S'+x.t.st+' &middot; '+x.s+'% ready</span>'
+    +'<span class="focus-t">'+esc(x.t.t)+'</span></button>').join('');
+
+  $('dmLearn').textContent=STAGES.length+' stages - '+masteredCnt+'/'+TOPICS.length+' mastered';
+  $('dmLabs').textContent=VISUAL_LABS.length+' labs - '+INCIDENTS.length+' war rooms';
+  $('dmIv').textContent=IQ.length+' spoken Qs - 15-min cram';
+  $('dmQuiz').textContent=STAGES.length+' stage gates - 40-Q mock';
+  renderHeaderStats();
+  applySky();
+  setRoute('/');
+}
+
+/* ---------- topic pager: one section at a time ---------- */
+let TP=null;
+
+/* turn walls of text into scannable pieces (works on any topic text, no data change) */
+const TERM_RE=/\b(M_[A-Z0-9_]+|SYS\.[A-Z_]+|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){1,}|[a-z]+(?:_[a-z0-9]+){1,})\b/g;
+const NUM_RE=/\b(\d+(?:[.,]\d+)?\s?(?:%|GB|TB|MB|KB|ms|seconds?|minutes?|hours?|days?|s|x)(?![A-Za-z]))/g;
+function decorateText(el){
+  if(!el||el.children.length) return;
+  el.innerHTML=el.innerHTML.replace(TERM_RE,'<code class="term">$1</code>').replace(NUM_RE,'<span class="numhl">$1</span>');
+}
+function leadSplit(el){
+  if(!el||el.children.length) return;
+  const txt=el.innerHTML, m=txt.match(/^(.{25,220}?[.;:])\s+(.+)$/);
+  if(m) el.innerHTML='<span class="lead">'+m[1]+'</span>'+m[2];
+}
+function readable(page){
+  const body=page.querySelector(':scope>.sec-body'); if(!body) return;
+  const ps=Array.from(body.children).filter(e=>e.tagName==='P');
+  if(ps.length>=2){
+    ps.forEach((pp,i)=>{decorateText(pp);leadSplit(pp);pp.classList.add('idea');
+      const n=document.createElement('span');n.className='idea-n';n.textContent=(i+1)+' / '+ps.length;pp.prepend(n);});
+  }else ps.forEach(decorateText);
+  Array.from(body.children).filter(e=>e.tagName==='OL').forEach(ol=>{
+    ol.classList.add('stepper');
+    Array.from(ol.children).forEach(li=>{decorateText(li);leadSplit(li);});
+  });
+  body.querySelectorAll('.meta-txt,.dont-item,.wrong-item>div').forEach(decorateText);
+  const words=(body.textContent||'').split(/\s+/).length;
+  const t=body.querySelector('.tp-title');
+  if(t&&words>40){const m=document.createElement('div');m.className='tp-meta';m.textContent='about '+Math.max(1,Math.round(words/200))+' min read';t.after(m);}
+}
+
+function enhanceTopic(id){
+  const box=$('topicDetail'); if(!box)return;
+  const secs=Array.from(box.children).filter(el=>el.classList.contains('sec'));
+  if(!secs.length)return;
+  const lastSec=secs[secs.length-1];
+  const tail=[]; let n=lastSec.nextElementSibling;
+  while(n){tail.push(n); n=n.nextElementSibling;}
+  const pages=secs.slice();
+  const names=secs.map(s=>{const t=s.querySelector('.sec-title');return (t?t.textContent:'Section').replace(/^\s*\d+\.\s*/,'');});
+  if(tail.length){
+    const fin=document.createElement('div'); fin.className='sec open';
+    fin.innerHTML='<div class="sec-body"></div>';
+    tail.forEach(el=>fin.firstChild.appendChild(el));
+    lastSec.after(fin); pages.push(fin); names.push('Check yourself');
+  }
+  pages.forEach((p,i)=>{
+    p.classList.add('open');
+    const b=p.querySelector(':scope>.sec-body');
+    if(b){const h=document.createElement('div');h.className='tp-title';h.textContent=names[i];b.prepend(h);}
+    readable(p);
+  });
+  const tabs=document.createElement('div'); tabs.className='tp-tabs';
+  tabs.innerHTML=names.map((nm,i)=>'<button class="tp-tab" data-tpage="'+i+'">'+esc(nm)+'</button>').join('');
+  secs[0].before(tabs);
+  const nav=document.createElement('div'); nav.className='tp-nav';
+  nav.innerHTML='<button data-tpage="prev">&larr; Prev</button><button class="tp-coach" data-topiccoach="'+id+'" title="Ask coach about this topic">Coach</button><button class="tp-next" data-tpage="next">Next</button>';
+  pages[pages.length-1].after(nav);
+  box.classList.add('tp-paged');
+  TP={id,pages,names,i:0};
+  const saved=(S.tpage||{})[id]||0;
+  showTopicPage(Math.min(saved,pages.length-1),true);
+}
+function showTopicPage(i,initial){
+  if(!TP)return;
+  if(i==='prev') i=TP.i-1; else if(i==='next') i=TP.i+1; else i=+i;
+  if(i<0||i>=TP.pages.length)return;
+  TP.i=i;
+  TP.pages.forEach((p,k)=>p.classList.toggle('tp-cur',k===i));
+  document.querySelectorAll('#topicDetail .tp-tab').forEach((b,k)=>{b.classList.toggle('on',k===i);b.classList.toggle('done',k<i);});
+  const on=document.querySelector('#topicDetail .tp-tab.on'); if(on&&on.scrollIntoView) on.scrollIntoView({block:'nearest',inline:'center'});
+  const nav=document.querySelector('#topicDetail .tp-nav');
+  if(nav){
+    nav.querySelector('[data-tpage="prev"]').disabled=(i===0);
+    const nx=nav.querySelector('.tp-next');
+    if(i<TP.pages.length-1){nx.disabled=false;nx.innerHTML='Next: '+esc(TP.names[i+1])+' &rarr;';}
+    else{nx.disabled=true;nx.textContent='Last section';}
+  }
+  if(!S.tpage) S.tpage={};
+  S.tpage[TP.id]=i;
+  S.last={id:TP.id,page:i,n:TP.pages.length,name:TP.names[i]};
+  save();
+  if(!initial){
+    const tabs=document.querySelector('#topicDetail .tp-tabs');
+    const hh=$('appHdr').offsetHeight;
+    if(tabs){const y=tabs.getBoundingClientRect().top+window.scrollY-hh-4; if(window.scrollY>y) window.scrollTo(0,y);}
+  }
+}
+
+
+/* ---------- living sky: dawn / day / evening / night ---------- */
+const SKY_PHASES={
+  dawn:{hi:'Early start, Godawari',ic:'<circle cx="24" cy="30" r="9" fill="#ffb070"/><path d="M4 31h40" stroke="#ffd9a0" stroke-width="2" stroke-linecap="round"/><path d="M24 12v5M11 18l3 3M37 18l-3 3" stroke="#ffd9a0" stroke-width="2" stroke-linecap="round"/>'},
+  day:{hi:'Good day, Godawari',ic:'<circle cx="24" cy="24" r="9" fill="#ffe27a"/><g stroke="#fff3b0" stroke-width="2.2" stroke-linecap="round"><path d="M24 5v5M24 38v5M5 24h5M38 24h5M10.5 10.5l3.5 3.5M34 34l3.5 3.5M37.5 10.5L34 14M14 34l-3.5 3.5"/></g>'},
+  evening:{hi:'Good evening, Godawari',ic:'<circle cx="24" cy="29" r="10" fill="#ff8a4a"/><rect x="2" y="30" width="44" height="18" fill="#0a1218"/><path d="M6 30h36" stroke="#ffd08a" stroke-width="2" stroke-linecap="round"/>'},
+  night:{hi:'Late session, Godawari',ic:'<path d="M30 8a15 15 0 1 0 10 26A13 13 0 0 1 30 8z" fill="#f4f1e4"/><circle cx="12" cy="12" r="1.4" fill="#fff"/><circle cx="40" cy="14" r="1" fill="#fff"/><circle cx="8" cy="30" r="1" fill="#fff"/>'}
+};
+function skyPhase(h){return h>=5&&h<8?'dawn':(h>=8&&h<17?'day':(h>=17&&h<20?'evening':'night'));}
+function applySky(){
+  const ph=skyPhase(new Date().getHours());
+  ['dawn','day','evening','night'].forEach(k=>document.body.classList.toggle('sky-'+k,k===ph));
+  const meta=document.querySelector('meta[name="theme-color"]');
+  if(meta) meta.setAttribute('content',{dawn:'#2a2145',day:'#0e5a7e',evening:'#25183d',night:'#040817'}[ph]);
+  const d=SKY_PHASES[ph];
+  if($('greetH')) $('greetH').textContent=d.hi;
+  if($('greetIc')) $('greetIc').innerHTML=d.ic;
+  if($('greetS')){
+    const due=dueQuizItems().length, m=Object.keys(S.mastered||{}).length;
+    const lines={
+      dawn:'Quiet hours are the best for deep reading.',
+      day:'One topic and one war room today keeps the streak alive.',
+      evening:'Good time for a quiz or a 15-minute cram.',
+      night:'Keep it light: a short review, then sleep on it.'
+    };
+    $('greetS').textContent='Day '+(S.streak||1)+' streak - '+m+' mastered'+(due?' - '+due+' due':'')+'. '+lines[ph];
+  }
+}
+setInterval(applySky,10*60*1000);
+
+/* ---------- hash router: every screen has an address, phone back works ---------- */
+let ROUTE_STACK=[], ROUTING=false, ROUTE_PENDING=null, ROUTE_SKIP_POP=false;
+function curPath(){const h=location.hash||''; return h.indexOf('#/')===0?h.slice(1):'/';}
+function setRoute(p){
+  if(ROUTING)return;
+  const first=ROUTE_PENDING===null;
+  ROUTE_PENDING=p;
+  if(first) Promise.resolve().then(commitRoute);
+}
+function commitRoute(){
+  const p=ROUTE_PENDING; ROUTE_PENDING=null;
+  if(p===null)return;
+  if(p===curPath()){updateAppBar(p);return;}
+  const n=ROUTE_STACK.length;
+  if(n>1 && ROUTE_STACK[n-2]===p){
+    ROUTE_SKIP_POP=true; ROUTE_STACK.pop(); history.back(); updateAppBar(p); return;
+  }
+  ROUTE_STACK.push(p);
+  history.pushState({i:ROUTE_STACK.length-1},'','#'+p);
+  updateAppBar(p);
+}
+function parentRoute(p){
+  const seg=p.split('/').filter(Boolean);
+  if(seg.length<=1) return '/';
+  return '/'+seg[0];
+}
+function renderRoute(p){
+  ROUTING=true;
+  try{
+    const seg=p.split('/').filter(Boolean);
+    const a=seg[0]||'', b=seg[1]||'', c=seg.slice(2).join('/');
+    if(!a) gotoView('home');
+    else if(a==='learn'){
+      if(b==='topic'&&TOPICS.find(t=>t.id===c)){gotoView('learn');openTopic(c);}
+      else{gotoView('learn');p='/learn';}
+    }
+    else if(a==='labs'){
+      if(b==='lab'&&VISUAL_LABS.find(l=>l.id===c)) openLab(c);
+      else if(b==='inc'&&INCIDENTS.find(i=>i.id===c)) startIncident(c);
+      else if(b==='list'&&c&&c!=='rapid'){gotoView('sims');showSimList(c);}
+      else{gotoView('sims');p='/labs';}
+    }
+    else if(a==='interview'){gotoView('interview');p='/interview';}
+    else if(a==='quiz'){gotoView('quiz');p='/quiz';}
+    else if(a==='coach') gotoView('coach');
+    else{gotoView('home');p='/';}
+  }finally{ROUTE_PENDING=null;ROUTING=false;}
+  if(p!==curPath()) history.replaceState(history.state,'','#'+p);
+  updateAppBar(p);
+  return p;
+}
+function goBack(){
+  clearTimers();
+  if(ROUTE_STACK.length>1){history.back();return;}
+  const par=parentRoute(curPath());
+  const p=renderRoute(par);
+  ROUTE_STACK=[p];
+  history.replaceState({i:0},'','#'+p);
+}
+window.addEventListener('popstate',ev=>{
+  if(ROUTE_SKIP_POP){ROUTE_SKIP_POP=false;return;}
+  const i=(ev.state&&typeof ev.state.i==='number')?ev.state.i:0;
+  clearTimers();
+  const p=renderRoute(curPath());
+  ROUTE_STACK=ROUTE_STACK.slice(0,i); ROUTE_STACK[i]=p;
+});
+const SIMCAT_NAMES={inc:'War Room incidents',labs:'Visual labs',cli:'Console lab',drill:'First-5-minutes drills',detect:'Root-cause detective',seq:'Runbook chains'};
+function updateAppBar(p){
+  const seg=p.split('/').filter(Boolean);
+  const a=seg[0]||'', b=seg[1]||'', c=seg.slice(2).join('/');
+  let crumb='Home', title='';
+  if(!a){title='';}
+  else if(a==='learn'){
+    title='Learn';
+    if(b==='topic'){const t=TOPICS.find(x=>x.id===c);const st=t&&STAGES.find(s=>s.id===t.st);crumb='Learn / Stage '+(t?t.st:'')+(st?' '+st.name:'');title=t?t.t:'Topic';}
+  }
+  else if(a==='labs'){
+    title='Labs & War Room';
+    if(b==='list'){crumb='Labs & War Room';title=SIMCAT_NAMES[c]||'Practice';}
+    else if(b==='lab'){const l=VISUAL_LABS.find(x=>x.id===c);crumb='Labs / Visual lab';title=l?l.t:'Lab';}
+    else if(b==='inc'){const i=INCIDENTS.find(x=>x.id===c);crumb='Labs / War Room';title=i?i.t:'Incident';}
+    else if(b==='run'){crumb='Labs & War Room';title=SIMCAT_NAMES[c]||(c==='rapid'?'Rapid fire':'Practice');}
+  }
+  else if(a==='interview'){title='Interview Prep'; if(b==='run'){crumb='Interview Prep';title='Live drill';}}
+  else if(a==='quiz'){
+    title='Quiz & Mock';
+    if(b==='run'){crumb='Quiz & Mock';title=c==='mock'?'Timed mock':(c==='due'?'Due review':'Stage '+c+' gate quiz');}
+  }
+  else if(a==='coach'){title='HANA Coach';}
+  document.body.dataset.sec=(a==='labs'||a==='learn'||a==='interview'||a==='quiz'||a==='coach')?a:'home';
+  document.body.dataset.route=(a==='labs'&&b&&b!=='list')||(b==='run')||(b==='topic')?'deep':(a==='sims'?'labs':(a||'home'));
+  $('appCrumb').textContent=crumb;
+  $('appTitle').textContent=title;
+  document.querySelectorAll('.nav button').forEach(x=>{
+    const v=x.dataset.v, map={home:'',learn:'learn',sims:'labs',interview:'interview',quiz:'quiz'};
+    x.classList.toggle('on',map[v]===a);
+  });
+  document.documentElement.style.setProperty('--hdr-h',$('appHdr').offsetHeight+'px');
+}
+
+/* wrap screen openers so each one records its address (bodies stay untouched) */
+(function(){
+  const wrap=(fn,pathOf)=>function(){const r=fn.apply(this,arguments);const p=pathOf.apply(this,arguments);if(p)setRoute(p);return r;};
+  renderLearnHome=wrap(renderLearnHome,()=>'/learn');
+  const _openTopic=openTopic;
+  openTopic=function(id){const r=_openTopic.apply(this,arguments);enhanceTopic(id);setRoute('/learn/topic/'+id);return r;};
+  renderSimsHome=wrap(renderSimsHome,()=>'/labs');
+  showSimList=wrap(showSimList,cat=>cat==='rapid'?null:'/labs/list/'+cat);
+  openLab=wrap(openLab,id=>'/labs/lab/'+id);
+  startIncident=wrap(startIncident,id=>'/labs/inc/'+id);
+  startConsole=wrap(startConsole,()=>'/labs/run/cli');
+  startDrill=wrap(startDrill,()=>'/labs/run/drill');
+  startDetect=wrap(startDetect,()=>'/labs/run/detect');
+  startRapid=wrap(startRapid,()=>'/labs/run/rapid');
+  startSeq=wrap(startSeq,()=>'/labs/run/seq');
+  renderIvHome=wrap(renderIvHome,()=>'/interview');
+  startInterview=wrap(startInterview,()=>'/interview/run');
+  renderQuizHome=wrap(renderQuizHome,()=>'/quiz');
+  startQuiz=wrap(startQuiz,mode=>'/quiz/run/'+mode);
+})();
+
+function bootRouter(){
+  const start=curPath();
+  history.replaceState({i:0},'','#/');
+  ROUTE_STACK=['/'];
+  renderRoute('/');
+  if(start!=='/'){
+    const p=renderRoute(start);
+    if(p!=='/'){ROUTE_STACK.push(p);history.pushState({i:1},'','#'+p);}
+  }
+}
+
 const CHIPS=[
   'Walk me through a savepoint critical phase',
   'How do I triage a 90% full /hana/log on an HSR primary?',
@@ -2987,11 +3395,10 @@ $('chips').innerHTML=CHIPS.map(c=>'<button class="chip">'+esc(c)+'</button>').jo
 
 (async function(){
   await loadState();
-  renderSpine('spineLearn',false);
   renderSpine('spineSims',false);
   renderSpine('spineIv',false);
-  renderSpine('spineRight',true);
-  renderLearnHome();
+  renderCheatSheet();
+  bootRouter();
 })();
 </script>
 </body>
