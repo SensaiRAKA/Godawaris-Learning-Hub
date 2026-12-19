@@ -171,6 +171,7 @@ function gotoView(v){
   if(v==='sims'){renderSimsHome();}
   if(v==='interview'){renderIvHome();}
   if(v==='quiz'){renderQuizHome();}
+  if(v==='diag'&&typeof renderDiagHome==='function'){renderDiagHome();}
   if(v==='coach'){renderChat();renderMiSetup();setRoute('/coach');}
   renderHeaderStats();
   window.scrollTo(0,0);
@@ -1053,6 +1054,7 @@ let Q={list:[],i:0,score:0,mode:null,left:0,ans:false};
 function renderQuizHome(){
   clearTimers();
   $('quizHome').style.display='block'; $('quizRun').style.display='none'; $('quizDone').style.display='none';
+  if($('quizDiag')&&typeof dgHomeCard==='function') $('quizDiag').innerHTML=dgHomeCard();
   const due=dueQuizItems();
   if(due.length){
     $('quizDueCard').style.display='block';
@@ -1638,6 +1640,7 @@ function renderHome(){
       +'<div class="resume-bar"><i style="width:0%"></i></div></button>';
   }
   $('homeResume').innerHTML=h;
+  if($('homeDiag')&&typeof dgHomeCard==='function') $('homeDiag').innerHTML=dgHomeCard();
 
   // Focus: 3 weakest topics from unlocked stages
   const pool=TOPICS.filter(t=>stageUnlocked(t.st));
@@ -1821,6 +1824,10 @@ function renderRoute(p){
     else if(a==='interview'){gotoView('interview');p='/interview';}
     else if(a==='quiz'){gotoView('quiz');p='/quiz';}
     else if(a==='coach') gotoView('coach');
+    else if(a==='diag'&&typeof diagStart==='function'){
+      if(b==='run'&&STAGES.find(s=>s.id===+c)) diagStart(+c);
+      else{gotoView('diag');p='/diag';}
+    }
     else{gotoView('home');p='/';}
   }finally{ROUTE_PENDING=null;ROUTING=false;}
   if(p!==curPath()) history.replaceState(history.state,'','#'+p);
@@ -1866,13 +1873,14 @@ function updateAppBar(p){
     if(b==='run'){crumb='Quiz & Mock';title=c==='mock'?'Timed mock':(c==='due'?'Due review':'Stage '+c+' gate quiz');}
   }
   else if(a==='coach'){title='HANA Coach';}
-  document.body.dataset.sec=(a==='labs'||a==='learn'||a==='interview'||a==='quiz'||a==='coach')?a:'home';
+  else if(a==='diag'){title='Level check'; if(b==='run'){crumb='Level check';title='Stage '+c+' level check';}}
+  document.body.dataset.sec=(a==='labs'||a==='learn'||a==='interview'||a==='quiz'||a==='coach')?a:(a==='diag'?'quiz':'home');
   document.body.dataset.route=(a==='labs'&&b&&b!=='list')||(b==='run')||(b==='topic')?'deep':(a==='sims'?'labs':(a||'home'));
   $('appCrumb').textContent=crumb;
   $('appTitle').textContent=title;
   document.querySelectorAll('.nav button').forEach(x=>{
     const v=x.dataset.v, map={home:'',learn:'learn',sims:'labs',interview:'interview',quiz:'quiz'};
-    x.classList.toggle('on',map[v]===a);
+    x.classList.toggle('on',map[v]===a||(v==='quiz'&&a==='diag'));
   });
   document.documentElement.style.setProperty('--hdr-h',$('appHdr').offsetHeight+'px');
 }
