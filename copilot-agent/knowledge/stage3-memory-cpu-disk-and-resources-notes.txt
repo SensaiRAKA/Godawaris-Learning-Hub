@@ -1,0 +1,621 @@
+SAP HANA DBA STUDY NOTES - STAGE 3: Memory, CPU, Disk & Resources
+Covers: Allocation, OOM, Threads, Workload & Linux
+Why this stage matters: Memory is the primary constraint in HANA. Master allocation pools, unload behavior, OOM dumps, workload classes, and OS prerequisites.
+Source: Godawari's HANA Mastery Studio, https://sensairaka.github.io/Godawaris-Learning-Hub/
+Only verified content is included. Items the app still flags for verification were removed (11 removed from this stage).
+
+========================================================================
+TOPIC s3_mem: Memory Model: Allocation Limits, Used vs Resident vs Allocated, Pools & Statement Limit
+========================================================================
+
+Why interviewers ask about Memory Model: Allocation Limits, Used vs Resident vs Allocated, Pools & Statement Limit:
+Memory is the primary resource in SAP HANA, and almost every senior interview asks why Linux top/free shows high RAM usage when HANA itself looks fine. Understanding Used vs Allocated vs Resident memory, heap pools, shared memory, and statement_memory_limit prevents bad panic restarts and unguarded OOM crashes.
+
+Key points (Memory Model: Allocation Limits, Used vs Resident vs Allocated, Pools & Statement Limit):
+- Judge HANA memory by Used memory against the allocation limit, never by what Linux top or free says.
+- HANA keeps freed memory in its own pool, so Allocated and Resident stay high after Used falls. That is normal.
+- Default global allocation limit: 90% of the first 64 GB plus 97% of the rest.
+- Used memory = code + stack + shared (mostly row store) + heap (column store, caches, query working memory).
+- statement_memory_limit stops one query from taking everyone down. It only works with resource tracking on.
+
+Core concepts (Memory Model: Allocation Limits, Used vs Resident vs Allocated, Pools & Statement Limit):
+- SAP HANA manages its own memory pools inside OS processes rather than returning every freed byte immediately to Linux. Physical Memory is total host RAM; Global Allocation Limit (global_allocation_limit in global.ini) is the hard ceiling HANA services on a host may allocate (defaulting automatically to ~90% of the first 64 GB plus ~97% of RAM above 64 GB, leaving room for the Linux OS).
+- Three numbers confuse newcomers: Allocated Memory is the RAM HANA has reserved from Linux into its own internal pool (some of which is currently free inside the pool). Used Memory is the portion of allocated memory actively holding tables, caches, and working structures. Resident Memory is the physical RAM Linux sees mapped to HANA processes (code, stack, heap, and shared memory).
+- Because HANA keeps freed heap memory inside its internal pool for rapid reuse, Resident and Allocated Memory frequently stay high (e.g., 85% of host RAM) even when Used Memory is only 50%. Always judge HANA memory pressure by Used Memory relative to Effective Allocation Limit - never by Linux free/top alone.
+- Inside HANA, memory splits into Shared Memory (primarily Row Store tables and inter-process structures) and Heap Memory (Column Store tables, caches, and query intermediates, tracked by allocator pools in M_HEAP_MEMORY). Statement Memory Limit (statement_memory_limit in global.ini -> [memorymanager]) caps how much RAM any single SQL statement can allocate so one bad query aborts cleanly instead of taking down the whole tenant.
+
+How it works (Memory Model: Allocation Limits, Used vs Resident vs Allocated, Pools & Statement Limit):
+- Linux boots -> OS reserves kernel/system headroom -> HANA calculates or reads global_allocation_limit (and optional per-tenant allocation_limit in MDC).
+- As queries and table loads run, HANA requests chunks from Linux into its memory pool (Allocated increases); active objects consume Used Memory inside that pool.
+- When a query finishes, Used Memory drops immediately while Allocated/Resident stays high inside HANA's pool; if Linux or another service needs RAM, HANA can shrink its pool or release free chunks.
+- If statement_memory_limit (and enable_tracking = on / memory_tracking = on) is configured, any single SQL statement exceeding the cap fails with an allocation-limit error while all other users stay unaffected.
+
+Deep dive: Allocation limit, worked out [topic s3_mem]
+In one line: The default limit leaves the OS a little room on small hosts and only about 3% on big ones.
+If you run other software on the host (agents, backup clients, a second instance), the default may leave too little for them and Linux may start swapping or kill processes. That is the main reason to set global_allocation_limit explicitly.
+In MDC, tenant limits (allocationlimit) sit inside this global limit. The sum of tenant limits may exceed it; then tenants compete for what is left.
+Table: Default global_allocation_limit (HANA 2.0); confirm in M_HOST_RESOURCE_UTILIZATION
+  Host RAM | HANA limit | Left for OS
+  256 GB | ~244 GB | ~12 GB
+  512 GB | ~492 GB | ~20 GB
+  1 TB | ~989 GB | ~35 GB
+  2 TB | ~1,982 GB | ~66 GB
+Self-check question: What is the default global allocation limit on a 512 GB host?
+Self-check answer: 0.9 x 64 + 0.97 x 448 = 57.6 + 434.6 = about 492 GB, leaving about 20 GB for Linux.
+
+Deep dive: Used, allocated, resident: one picture [topic s3_mem]
+In one line: Used is what HANA needs now. Allocated is what it has taken from Linux. Resident is what Linux sees in RAM.
+Keeping freed memory avoids the cost of returning and re-requesting it from the OS. HANA gives memory back to Linux when it needs to, for example when another service on the host asks for it, so a high resident value alone is not a problem.
+Table: Example on a 512 GB host
+  Measure | Value | Means
+  Physical RAM | 512 GB | Hardware
+  Allocation limit | 492 GB | HANA's ceiling
+  Allocated / resident | 470 GB | Taken from Linux, includes free pool
+  Used | 250 GB | Actually in use: the number that matters
+  Free inside pool | 220 GB | Reusable at once, no new allocation needed
+Self-check question: Linux shows HANA processes using 470 GB. M_SERVICE_MEMORY says used is 250 GB. Is the system under pressure?
+Self-check answer: No. About 220 GB sits free inside HANA's own pool, ready for reuse. Pressure means Used approaching the effective allocation limit.
+
+Deep dive: statement_memory_limit: the seat belt [topic s3_mem]
+In one line: Cap any single statement so the query fails instead of the database. It needs resource tracking switched on.
+The limit is set in GB in global.ini [memorymanager]. A sensible start is a fraction of the allocation limit, adjusted after watching what normal heavy statements use. Workload classes can set different caps for different users or applications.
+A failed statement shows as an out-of-memory error for that one session, with an OOM trace naming the statement limit. Everyone else keeps working.
+  Code:
+    ALTER SYSTEM ALTER CONFIGURATION ('global.ini','SYSTEM')
+      SET ('resource_tracking','enable_tracking') = 'on',
+          ('resource_tracking','memory_tracking') = 'on',
+          ('memorymanager','statement_memory_limit') = '50'
+      WITH RECONFIGURE;
+Self-check question: statement_memory_limit is 50 GB, yet one BI join used 300 GB. What is the most likely reason?
+Self-check answer: Resource tracking is off (enable_tracking and memory_tracking in [resource_tracking]), so HANA cannot measure per-statement memory and the limit is not enforced.
+
+Worked example: The 3 AM 'RAM 94% full' page [topic s3_mem]
+Situation: OS monitoring pages the on-call DBA: host memory 94% used. Users report no problems.
+Step 1: Compare the OS view with HANA's own numbers.
+  Code:
+    SELECT HOST,
+      ROUND(USED_PHYSICAL_MEMORY/1024/1024/1024,0) AS OS_USED_GB,
+      ROUND(INSTANCE_TOTAL_MEMORY_USED_SIZE/1024/1024/1024,0) AS HANA_USED_GB,
+      ROUND(INSTANCE_TOTAL_MEMORY_ALLOCATED_SIZE/1024/1024/1024,0) AS HANA_ALLOC_GB,
+      ROUND(ALLOCATION_LIMIT/1024/1024/1024,0) AS LIMIT_GB
+    FROM M_HOST_RESOURCE_UTILIZATION;
+Step 2: Suppose HANA used is 260 GB of a 492 GB limit, and allocated is 470 GB. HANA is at 53% of its ceiling. The OS number includes HANA's free pool.
+Step 3: Check for real pressure signs anyway: LOW MEMORY unloads in M_CS_UNLOADS and OOM traces. None found.
+Step 4: Fix the monitoring, not the database: alert on HANA used versus allocation limit, and keep an OS alert only for swap activity.
+Takeaway: Linux sees HANA's pool, not HANA's needs. Wrong metrics create wrong pages.
+
+Verified commands (Memory Model: Allocation Limits, Used vs Resident vs Allocated, Pools & Statement Limit):
+- Command: SELECT HOST, ROUND(FREE_PHYSICAL_MEMORY/1024/1024/1024, 1) AS OS_FREE_GB, ROUND(USED_PHYSICAL_MEMORY/1024/1024/1024, 1) AS OS_USED_GB, ROUND(INSTANCE_TOTAL_MEMORY_USED_SIZE/1024/1024/1024, 1) AS HANA_USED_GB, ROUND(INSTANCE_TOTAL_MEMORY_ALLOCATED_SIZE/1024/1024/1024, 1) AS HANA_ALLOC_GB, ROUND(ALLOCATION_LIMIT/1024/1024/1024, 1) AS ALLOC_LIMIT_GB FROM M_HOST_RESOURCE_UTILIZATION;
+  What it does: Compares OS physical memory against HANA Used, HANA Allocated, and the host Allocation Limit in one query.
+  When to use: First check when OS monitoring tools fire a false-alarm 'high RAM' alert or during memory triage.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT HOST, PORT, SERVICE_NAME, ROUND(TOTAL_MEMORY_USED_SIZE/1024/1024/1024, 1) AS USED_GB, ROUND(HEAP_MEMORY_USED_SIZE/1024/1024/1024, 1) AS HEAP_GB, ROUND(SHARED_MEMORY_USED_SIZE/1024/1024/1024, 1) AS SHARED_GB, ROUND(EFFECTIVE_ALLOCATION_LIMIT/1024/1024/1024, 1) AS LIMIT_GB FROM M_SERVICE_MEMORY ORDER BY TOTAL_MEMORY_USED_SIZE DESC;
+  What it does: Breaks down per-service Used, Heap, Shared, and Effective Allocation Limit.
+  When to use: Checking which service or tenant is consuming RAM and how much headroom remains.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT TOP 15 CATEGORY, ROUND(EXCLUSIVE_SIZE_IN_USE/1024/1024/1024, 2) AS USED_GB FROM M_HEAP_MEMORY ORDER BY EXCLUSIVE_SIZE_IN_USE DESC;
+  What it does: Lists the top internal heap memory allocators (pools) currently holding memory.
+  When to use: Investigating high Used Memory when table sizes in M_CS_TABLES do not explain the consumption.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT FILE_NAME, LAYER_NAME, SECTION, KEY, VALUE FROM M_INIFILE_CONTENTS WHERE KEY IN ('global_allocation_limit', 'allocation_limit', 'statement_memory_limit', 'enable_tracking', 'memory_tracking');
+  What it does: Verifies active memory limits and whether statement memory tracking is enabled.
+  When to use: Auditing OOM protection or confirming why statement_memory_limit did not trigger.
+  Runs in: sql; environment: both; risk: ro
+
+Verified numbers and defaults (Memory Model: Allocation Limits, Used vs Resident vs Allocated, Pools & Statement Limit):
+- Default global_allocation_limit formula (approx.): 90% of the first 64 GB + 97% of each further GB of physical memory
+- Recommended statement_memory_limit starting guardrail: Not set by default (0 = no limit). Setting -1 applies 25% of the smaller of global and process allocation limit; tune from observed heavy statements
+- Resource tracking prerequisite for statement_memory_limit: enable_tracking = on and memory_tracking = on in global.ini -> [resource_tracking]
+
+What goes wrong in production (Memory Model: Allocation Limits, Used vs Resident vs Allocated, Pools & Statement Limit):
+- Symptom: OS monitoring pages at 3 AM saying 'Linux RAM 94% used', yet users report normal performance.
+  Likely cause: Standard Linux free/top counts HANA's pre-allocated internal pool and OS page cache as used
+  Likely cause: Actual HANA Used Memory is only 55% of Effective Allocation Limit
+  First check: Query M_HOST_RESOURCE_UTILIZATION and M_SERVICE_MEMORY to compare HANA Used Memory vs Allocation Limit.
+  Fix: Confirm no real pressure (no M_CS_UNLOADS), close the false alarm, and tune infrastructure alerting to monitor HANA Used Memory instead of Linux free RAM.
+- Symptom: A single ad-hoc BI join consumes 300 GB and causes OOM errors for unrelated ERP users despite statement_memory_limit being set.
+  Likely cause: enable_tracking or memory_tracking in global.ini -> [resource_tracking] is turned OFF, so statement_memory_limit is ignored
+  Likely cause: User belongs to a workload class with a higher or uncapped statement limit
+  First check: Check M_INIFILE_CONTENTS for resource_tracking settings and check M_WORKLOAD_CLASSES / WORKLOAD_MAPPINGS.
+  Fix: Enable resource tracking (enable_tracking = on, memory_tracking = on) under change control and set sensible statement_memory_limit defaults plus workload classes.
+- Symptom: Used Memory is 88% of Allocation Limit while sum of M_CS_TABLES and M_RS_TABLES is only 45%.
+  Likely cause: Large internal heap allocator growth (such as Pool/RowEngine/Version for MVCC, StatementExecution intermediates, or PlanCache bloat)
+  First check: Query M_HEAP_MEMORY ordered by EXCLUSIVE_SIZE_IN_USE DESC to identify the exact Pool/* consumer.
+  Fix: Address the specific pool driver (e.g., clear MVCC blocker, cancel runaway query, check plan cache/SAP Notes for allocator leaks).
+
+Do not (Memory Model: Allocation Limits, Used vs Resident vs Allocated, Pools & Statement Limit):
+- Do not restart SAP HANA solely because Linux top/free shows low free memory; HANA intentionally retains allocated pool memory for performance.
+- Do not set global_allocation_limit above physical RAM or leave zero headroom for the Linux OS; the Linux OOM killer will terminate hdbindexserver.
+- Do not set statement_memory_limit without verifying resource_tracking (enable_tracking and memory_tracking) is active.
+
+Weak answer vs strong answer (Memory Model: Allocation Limits, Used vs Resident vs Allocated, Pools & Statement Limit):
+- Question: Linux says HANA uses 95% of RAM. Is that a problem?
+  Weak answer: Yes. At 95% the host is about to run out of memory, so I would unload the largest tables and restart services in a quiet window to free RAM before Linux starts killing processes.
+  Strong answer: Not by itself. HANA keeps freed memory in its pool, so resident stays high. I compare Used memory with the effective allocation limit and look for LOW MEMORY unloads or OOMs before acting.
+  Why the strong one wins: The weak answer causes outages to fix a non-problem.
+- Question: How is the default global allocation limit calculated?
+  Weak answer: It is always 90% of physical RAM, so on a 1 TB host HANA can use about 900 GB. The other 10% is reserved for Linux and is never touched.
+  Strong answer: 90% of the first 64 GB plus 97% of the rest, so about 989 GB on a 1 TB host. If other software runs on the host, I set it explicitly to leave enough for them.
+  Why the strong one wins: Knowing the formula and when to override it shows depth.
+- Question: Why might statement_memory_limit not stop a huge query?
+  Weak answer: Because the limit only applies to row store tables. Big analytical queries run in the column engine, so they need a workload class instead.
+  Strong answer: Because resource tracking is off, so HANA does not measure per-statement memory. enable_tracking and memory_tracking must both be on, and a workload class can override the global value.
+  Why the strong one wins: The prerequisite is the classic trap.
+
+Official references (Memory Model: Allocation Limits, Used vs Resident vs Allocated, Pools & Statement Limit):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s3_oom: Unload Behavior, Out-Of-Memory (OOM) Situations, Reading OOM Dumps & Table/Column Memory Analysis
+========================================================================
+
+Why interviewers ask about Unload Behavior, Out-Of-Memory (OOM) Situations, Reading OOM Dumps & Table/Column Memory Analysis:
+Every senior HANA DBA has to read an OOM trace file under pressure and explain whether the crash was caused by one bad query, a global limit breach, or OS memory exhaustion. Interviewers test the exact sequence of HANA's memory-reclamation behavior and which sections of an OOM dump you check first.
+
+Key points (Unload Behavior, Out-Of-Memory (OOM) Situations, Reading OOM Dumps & Table/Column Memory Analysis):
+- Under pressure HANA first shrinks caches, then unloads columns, and only then raises an out-of-memory error.
+- The statement that hits OOM is often the victim. Find the culprit in the dump's top allocators and active statements.
+- Statement OOM hurts one query; global OOM hurts many; a Linux OOM kill crashes the service with no HANA dump.
+- LOW MEMORY unloads in M_CS_UNLOADS are the early warning. Watch them before OOMs appear.
+- Growing column memory with flat row counts usually means delta, versions or poor compression, not data.
+
+Core concepts (Unload Behavior, Out-Of-Memory (OOM) Situations, Reading OOM Dumps & Table/Column Memory Analysis):
+- When HANA approaches its Effective Allocation Limit, it does not fail immediately. It follows a graduated relief sequence: first shrinking internal caches and free pools, then performing LRU column unloads (evicting least-recently-used column-store columns/tables from RAM to disk and logging each in M_CS_UNLOADS with REASON = 'LOW MEMORY'), and only throwing an Out-Of-Memory (OOM) error if allocation still cannot be satisfied.
+- Not every OOM crashes indexserver. A Statement OOM aborts only the single SQL request that breached statement_memory_limit (or could not allocate working memory), keeping the database up. A Service/Global OOM affects many concurrent statements when the tenant or host hits its allocation limit. A Linux OS OOM Killer event happens when host physical RAM + OS headroom runs dry and the kernel kills the largest process (hdbindexserver), causing an abrupt crash.
+- When a HANA-level OOM occurs, HANA writes a composite OOM trace file (such as indexserver_<host>.<port>.rtedump.<timestamp>.compositelimit_oom.trc or .oom.trc) into cdtrace. You do not read it line by line; you scan four key sections: the OOM Reason/Header (which limit was hit: statement, workload class, process, or global), the Active Statement/Thread (who requested the failing allocation), Memory Overview (Physical, Global Allocation Limit, Used vs Allocated), and Top Memory Allocators (Pool/* breakdown).
+- Table and Column Memory Analysis uses M_CS_TABLES (table-level Main vs Delta vs Total), M_CS_ALL_COLUMNS (per-column memory, dictionary vs index vector, compression type), and M_RS_TABLES (row-store usage) to distinguish genuine data growth from unmerged deltas, inverted-index bloat, or poorly compressing columns.
+
+How it works (Unload Behavior, Out-Of-Memory (OOM) Situations, Reading OOM Dumps & Table/Column Memory Analysis):
+- Memory pressure rises -> HANA shrinks caches and free pool -> triggers LRU evictions logged in M_CS_UNLOADS -> if still short, failing allocation throws OOM and writes an OOM dump in cdtrace.
+- To read an OOM dump at a high level: (1) check the header/reason to classify Statement Limit vs Process/Global Limit, (2) read [MEMORY_OOM] and [PROCESS_INFO] to see requested bytes vs limit, (3) read [IPMM_MEMORY] / memory overview for host-wide usage across all tenants, (4) check [MEMMAP] / top Pool/* allocators to see whether memory went to Column Store tables, intermediate query results (Pool/JoinEvaluator, Pool/itab), or MVCC versions.
+- Separate 'victim' from 'culprit': the statement that triggered the OOM might only have requested 2 MB when another query or table already consumed 99% of RAM. Always verify Top Allocators and active statements at that timestamp.
+- For OS OOM Killer suspicions (sudden indexserver restart with no HANA OOM dump), check Linux /var/log/messages or dmesg for 'Out of memory: Killed process'.
+
+Deep dive: The relief sequence [topic s3_oom]
+In one line: Each step is cheaper for users than the next. OOM is what happens when all of them are not enough.
+  Step | What HANA does | User impact
+  1 | Releases free pool memory and shrinks caches | None or small
+  2 | Unloads least recently used columns (LOW MEMORY) | Reloads: slower first access
+  3 | Fails the allocation with an OOM error | Statements abort
+  (Linux)  | OOM killer kills the biggest process | Service crash and restart
+Self-check question: M_CS_UNLOADS shows hundreds of LOW MEMORY unloads an hour but no OOM errors yet. Is that healthy?
+Self-check answer: No. HANA is already throwing out data it will need again, so users pay reload time. It is the last warning before OOMs.
+
+Deep dive: When table memory grows but rows do not [topic s3_oom]
+In one line: Look at where in the table the memory sits: delta, dictionary, index or main data.
+  Where it grows | View and column | Likely cause
+  Delta | M_CS_TABLES MEMORY_SIZE_IN_DELTA | Merges not running or failing
+  Dictionary | M_CS_ALL_COLUMNS MAIN_MEMORY_SIZE_IN_DICT | New distinct values (keys, text)
+  Index | M_CS_ALL_COLUMNS MAIN_MEMORY_SIZE_IN_INDEX | Indexes, concat attributes
+  Versions | M_MVCC_OVERVIEW | Long-running transactions
+Self-check question: A table's memory doubled in a month with the same row count. Name three likely causes.
+Self-check answer: A delta that is not merging, many updates creating versions, or a high-cardinality column (GUIDs, timestamps, text) growing its dictionary. Each shows in a different column of the memory views.
+
+Worked example: Read an OOM dump in five minutes [topic s3_oom]
+Situation: At 14:20 the finance team got OOM errors. cdtrace has a new indexserver ... oom trace file.
+Step 1: Find the dump and open it.
+  Code:
+    cdtrace
+    ls -ltr *oom*.trc | tail -3
+Step 2: Header: the reason says global allocation limit reached, not statement limit. So the whole service ran out, not one capped query.
+Step 3: Failing allocation: 64 MB requested by an ERP posting. That is the victim.
+Step 4: Top allocators: join evaluator pools hold 310 GB. Active statements: one BI report, user BI_SVC, holds almost all of it. That is the culprit.
+Step 5: Act: agree with the BI owner to fix the report, and put BI_SVC in a workload class with a statement memory cap so the next bad report fails alone.
+  Name | From the dump
+  Limit hit | Global allocation limit
+  Victim | ERP posting, 64 MB request
+  Culprit | BI report, ~310 GB in join pools
+  Prevention | Workload class with memory cap for BI_SVC
+Takeaway: Every OOM analysis ends with two names and one guardrail.
+
+Verified commands (Unload Behavior, Out-Of-Memory (OOM) Situations, Reading OOM Dumps & Table/Column Memory Analysis):
+- Command: SELECT TOP 20 UNLOAD_TIME, SCHEMA_NAME, TABLE_NAME, COLUMN_NAME, REASON FROM M_CS_UNLOADS WHERE REASON = 'LOW MEMORY' ORDER BY UNLOAD_TIME DESC;
+  What it does: Lists recent memory-pressure column unloads, serving as an early warning before OOMs occur.
+  When to use: Checking morning slowness or diagnosing whether memory pressure preceded an OOM.
+  Runs in: sql; environment: both; risk: ro
+- Command: ls -ltr /usr/sap/$SAPSYSTEMNAME/HDB*/$(hostname)/trace/*oom*.trc
+  What it does: Finds recent HANA OOM dump files in the instance trace directory sorted newest last.
+  When to use: Starting post-OOM root-cause analysis on an on-prem host as <sid>adm.
+  Runs in: os; environment: onprem; risk: ro
+- Command: SELECT TOP 15 SCHEMA_NAME, TABLE_NAME, COLUMN_NAME, COMPRESSION_TYPE, ROUND(MAIN_MEMORY_SIZE_IN_DATA/1024/1024,1) AS DATA_MB, ROUND(MAIN_MEMORY_SIZE_IN_DICT/1024/1024,1) AS DICT_MB, ROUND(MAIN_MEMORY_SIZE_IN_INDEX/1024/1024,1) AS IDX_MB FROM M_CS_ALL_COLUMNS ORDER BY MEMORY_SIZE_IN_TOTAL DESC;
+  What it does: Breaks down top columns by data vector, dictionary, and inverted index memory.
+  When to use: Pinpointing whether memory bloat comes from high-cardinality dictionaries or unnecessary secondary indexes.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT TOP 15 SCHEMA_NAME, TABLE_NAME, ROUND(MEMORY_SIZE_IN_MAIN/1024/1024,1) AS MAIN_MB, ROUND(MEMORY_SIZE_IN_DELTA/1024/1024,1) AS DELTA_MB, ROUND(MEMORY_SIZE_IN_TOTAL/1024/1024,1) AS TOTAL_MB FROM M_CS_TABLES ORDER BY MEMORY_SIZE_IN_TOTAL DESC;
+  What it does: Compares Main Store vs Delta Store footprint across the largest column tables.
+  When to use: Checking whether memory growth is normal Main data or an unmerged Delta backlog.
+  Runs in: sql; environment: both; risk: ro
+
+Verified numbers and defaults (Unload Behavior, Out-Of-Memory (OOM) Situations, Reading OOM Dumps & Table/Column Memory Analysis):
+- OOM dump file throttling: One dump of the same kind per process every 24 hours by default; set by global.ini [memorymanager] oom_dump_time_delta (seconds)
+- Primary column-unload early-warning view: M_CS_UNLOADS (filter REASON = 'LOW MEMORY')
+
+What goes wrong in production (Unload Behavior, Out-Of-Memory (OOM) Situations, Reading OOM Dumps & Table/Column Memory Analysis):
+- Symptom: A small 10 KB ERP lookup query fails with an OOM error and gets blamed by the app team.
+  Likely cause: The lookup query was merely the victim that made the final tiny allocation request after a massive unoptimized BI join or MVCC leak filled 99% of RAM
+  First check: Read the OOM dump's Top Memory Allocators and [IPMM_MEMORY] sections, plus M_EXPENSIVE_STATEMENTS around that timestamp.
+  Fix: Identify and cap/tune the true memory culprit rather than blaming the victim query.
+- Symptom: hdbindexserver restarts abruptly with no HANA OOM dump file in cdtrace.
+  Likely cause: Linux OS OOM Killer terminated hdbindexserver because global_allocation_limit was set too high or another OS process consumed host RAM
+  First check: Check Linux dmesg / /var/log/messages for 'Out of memory: Killed process' and inspect global_allocation_limit plus non-HANA OS processes.
+  Fix: Lower global_allocation_limit to leave safe OS headroom, remove unauthorized non-HANA workloads from the DB host, and verify Linux memory parameters.
+- Symptom: Column table memory keeps growing rapidly despite stable row count and healthy delta merges.
+  Likely cause: Excessive secondary inverted indexes or concat attributes created on high-cardinality columns
+  First check: Query M_CS_ALL_COLUMNS looking at MAIN_MEMORY_SIZE_IN_INDEX and internal $concat$ columns.
+  Fix: Review unused secondary indexes/concat attributes with the application team and drop redundant indexes.
+
+Do not (Unload Behavior, Out-Of-Memory (OOM) Situations, Reading OOM Dumps & Table/Column Memory Analysis):
+- Do not assume the SQL statement named at the top of an OOM dump is automatically the root cause; distinguish victim from culprit using the allocator breakdown.
+- Do not delete OOM dump files before preserving them for RCA or attaching them to an SAP Support incident.
+- Do not treat repeated M_CS_UNLOADS with REASON = 'LOW MEMORY' as harmless background noise.
+
+Weak answer vs strong answer (Unload Behavior, Out-Of-Memory (OOM) Situations, Reading OOM Dumps & Table/Column Memory Analysis):
+- Question: A tiny query failed with OOM. Is it the problem?
+  Weak answer: Yes. The query that failed is the one that caused the out-of-memory, so I would send it to the developer to optimise and add an index.
+  Strong answer: Usually not. It was just the one asking when memory ran out. I read the OOM dump's top allocators and active statements to find what held the memory, and fix or cap that.
+  Why the strong one wins: Victim versus culprit is the heart of OOM analysis.
+- Question: The indexserver restarted, but there is no OOM dump. What happened?
+  Weak answer: HANA failed to write the dump because memory was completely full, so it was an ordinary HANA out-of-memory error. I would raise the allocation limit so it has room next time.
+  Strong answer: Possibly the Linux OOM killer: it kills the process without HANA writing a dump. I check dmesg or /var/log/messages for 'Killed process' and look at what else on the host used memory, and at the allocation limit.
+  Why the strong one wins: Knowing the OS can kill HANA is a senior distinction.
+- Question: What is your early warning before OOMs start?
+  Weak answer: The OOM errors themselves. Once one happens, I look at memory for that time and tune the queries that failed.
+  Strong answer: LOW MEMORY unloads in M_CS_UNLOADS and used memory trending towards the allocation limit. Unloads mean HANA is already evicting data it will need again.
+  Why the strong one wins: Prevention beats analysis.
+
+Official references (Unload Behavior, Out-Of-Memory (OOM) Situations, Reading OOM Dumps & Table/Column Memory Analysis):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s3_cpu_wlm: CPU Parallelism, Thread Monitoring, Workload Management & Admission Control
+========================================================================
+
+Why interviewers ask about CPU Parallelism, Thread Monitoring, Workload Management & Admission Control:
+In-memory databases push bottlenecks onto CPU and concurrency. Interviewers test whether you can diagnose thread saturation in M_SERVICE_THREADS, govern noisy workloads with Workload Classes and Mappings, and explain how Admission Control protects HANA from meltdown during traffic storms.
+
+Key points (CPU Parallelism, Thread Monitoring, Workload Management & Admission Control):
+- Workload classes put caps on memory, threads and priority; mappings decide which sessions get which class.
+- Admission control queues or rejects new requests when CPU or memory is too high, so the system bends instead of breaking.
+- One heavily parallel query can use many cores. Thread limits stop one report starving OLTP.
+- Group active threads by type, state and statement hash to see whether one query or many are burning CPU.
+- Caps only work if resource tracking is on and the mapping actually matches the sessions.
+
+Core concepts (CPU Parallelism, Thread Monitoring, Workload Management & Admission Control):
+- SAP HANA executes analytical queries in parallel across multiple CPU cores using internal JobWorker threads, while SqlExecutor threads handle client SQL requests. Excessive concurrency or over-parallelized queries can exhaust CPU cores and JobWorker pools, causing thread queuing (JobExecWaiting / Semaphore Wait).
+- Thread monitoring relies on two views: M_SERVICE_THREADS (real-time snapshot of active threads, thread type, thread state, SQL statement hash, and lock/wait details) and M_SERVICE_THREAD_SAMPLES (periodic historical samples so you can diagnose CPU or lock spikes that happened 15 minutes ago).
+- Workload Management (WLM) uses Workload Classes and Workload Mappings to enforce per-session resource guardrails. A Workload Class defines caps such as STATEMENT_MEMORY_LIMIT, STATEMENT_THREAD_LIMIT, PRIORITY, and TOTAL_STATEMENT_MEMORY_LIMIT / TOTAL_STATEMENT_THREAD_LIMIT (aggregated across all sessions in the class). A Workload Mapping binds sessions to a class based on attributes like USER_NAME, APPLICATION_NAME, APPLICATION_USER_NAME, or SCHEMA_NAME.
+- Admission Control acts as a circuit breaker at the database front door (configured in indexserver.ini -> [admission_control]). When host CPU or memory utilization crosses configurable queue thresholds, new incoming SQL requests are queued smoothly; if utilization crosses reject thresholds, new requests are rejected cleanly with a retryable error instead of letting the database collapse into thrashing or OOM.
+
+How it works (CPU Parallelism, Thread Monitoring, Workload Management & Admission Control):
+- Client sends SQL -> Admission Control checks current CPU and memory utilization against queue/reject thresholds -> admits, queues, or rejects the request.
+- Admitted session matches the most specific Workload Mapping (e.g., APPLICATION_NAME = 'BI_REPORTING') -> inherits that Workload Class's memory cap, thread cap, and priority.
+- SqlExecutor dispatches execution across JobWorker threads up to the class/system STATEMENT_THREAD_LIMIT (and max_concurrency limits).
+- During CPU spikes, inspect M_SERVICE_THREADS grouped by THREAD_TYPE, THREAD_STATE, and STATEMENT_HASH to see whether one runaway query or a storm of concurrent requests is burning cores.
+
+Deep dive: Designing workload classes [topic s3_cpu_wlm]
+In one line: Protect the business-critical workload by capping the others, not by trying to boost the critical one.
+Priority runs from 0 to 9 and affects how threads are scheduled when CPU is busy. Memory limits in CREATE WORKLOAD CLASS are given in GB. TOTAL STATEMENT MEMORY LIMIT and TOTAL STATEMENT THREAD LIMIT cap the whole class across all its sessions, which is what stops ten parallel BI reports.
+Check the mapping really matches: M_CONNECTIONS or M_SERVICE_THREADS shows each session's workload class. A mapping on a user name that the tool does not use does nothing.
+Table: Example design (illustrative values)
+  Class | Maps to | Priority | Stmt memory | Stmt threads
+  WC_ERP | APPLICATION NAME = ABAP:PRD | 7 | 50 GB | 32
+  WC_BI | USER NAME = BI_SVC | 3 | 40 GB | 16
+  WC_ADHOC | APPLICATION NAME = analysis tools | 2 | 20 GB | 8
+  Code:
+    CREATE WORKLOAD CLASS "WC_BI" SET 'PRIORITY' = '3',
+      'STATEMENT MEMORY LIMIT' = '40', 'STATEMENT THREAD LIMIT' = '16',
+      'TOTAL STATEMENT MEMORY LIMIT' = '150';
+    CREATE WORKLOAD MAPPING "WM_BI" WORKLOAD CLASS "WC_BI"
+      SET 'USER NAME' = 'BI_SVC';
+Self-check question: ERP slows down whenever BI reports run. Do you raise ERP's priority or cap BI?
+Self-check answer: Cap BI: a statement memory limit, a thread limit and a lower priority for the BI user or application. Raising ERP priority alone does not stop BI taking the memory.
+
+Deep dive: Admission control: queue before you collapse [topic s3_cpu_wlm]
+In one line: Above the queue threshold new requests wait; above the reject threshold they are refused with a retryable error.
+Queuing costs a few hundred milliseconds of waiting. Thrashing costs everybody. That trade is why admission control exists. Rejection should be rare and set high, because applications have to handle the error.
+  Parameter ([admission_control]) | Effect
+  queue_cpu_threshold | Queue new requests above this CPU % (default 90)
+  queue_memory_threshold | Queue new requests above this memory % (default 0 = off)
+  reject_cpu_threshold | Reject above this CPU % (default 0 = off)
+  reject_memory_threshold | Reject above this memory % (default 0 = off)
+Self-check question: Applications get 'rejected by admission control' during normal daytime load. What do you check first?
+Self-check answer: The reject thresholds in indexserver.ini [admission_control]. Someone may have set them too low. Then check M_ADMISSION_CONTROL_STATISTICS for how often requests were queued or rejected.
+
+Deep dive: Reading CPU with thread groups [topic s3_cpu_wlm]
+In one line: Group active threads by statement hash. One hash with many threads is one parallel query; many hashes with few threads each is a concurrency storm.
+Self-check question: 120 active JobWorker threads, 110 of them with the same STATEMENT_HASH. What is happening?
+Self-check answer: One statement is running highly parallel and using most cores. Find it in the plan cache, and limit it with a thread limit in its workload class.
+
+Worked example: BI storm at 10 AM [topic s3_cpu_wlm]
+Situation: Every weekday at 10:00 ERP response time jumps from 400 ms to 4 s for 30 minutes. CPU hits 100%.
+Step 1: During the spike, group active threads.
+  Code:
+    SELECT THREAD_TYPE, STATEMENT_HASH, COUNT(*) AS THREADS
+    FROM M_SERVICE_THREADS WHERE IS_ACTIVE = 'TRUE'
+    GROUP BY THREAD_TYPE, STATEMENT_HASH ORDER BY THREADS DESC;
+Step 2: Three statement hashes hold 85% of threads. M_SQL_PLAN_CACHE shows they are dashboards refreshed by BI_SVC at 10:00.
+Step 3: Create WC_BI with a thread limit, a total thread limit and priority 3, and map BI_SVC to it.
+Step 4: Next day: BI dashboards take 20% longer to refresh, ERP stays under 600 ms. Confirm the class is applied in M_CONNECTIONS.
+   | Before | After
+  ERP response at 10:00 | 4 s | < 0.6 s
+  BI refresh time | 6 min | ~7 min
+  CPU at 10:00 | 100% | ~80%
+Takeaway: Workload management is choosing who waits. Make the choice the business would make.
+
+Verified commands (CPU Parallelism, Thread Monitoring, Workload Management & Admission Control):
+- Command: SELECT HOST, SERVICE_NAME, THREAD_TYPE, THREAD_STATE, STATEMENT_HASH, COUNT(*) AS THREADS FROM M_SERVICE_THREADS WHERE IS_ACTIVE = 'TRUE' GROUP BY HOST, SERVICE_NAME, THREAD_TYPE, THREAD_STATE, STATEMENT_HASH ORDER BY THREADS DESC;
+  What it does: Shows live active thread counts grouped by state and statement hash to pinpoint CPU hogs or wait storms.
+  When to use: First query during a live CPU spike or 'HANA feels hung' complaint.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT TOP 15 TIMESTAMP, THREAD_TYPE, THREAD_STATE, STATEMENT_HASH, LOCK_WAIT_NAME FROM M_SERVICE_THREAD_SAMPLES WHERE TIMESTAMP > ADD_SECONDS(CURRENT_TIMESTAMP, -900) ORDER BY TIMESTAMP DESC;
+  What it does: Reviews historical thread activity over the last 15 minutes.
+  When to use: Investigating a CPU or latency spike that already subsided before you logged in.
+  Runs in: sql; environment: both; risk: ro
+- Command: CREATE WORKLOAD CLASS "WC_BI_REPORTS" SET 'PRIORITY' = '3', 'STATEMENT MEMORY LIMIT' = '40', 'STATEMENT THREAD LIMIT' = '16';
+  What it does: Creates a workload class capping each BI query to 40 GB RAM, 16 threads, and lower priority (3).
+  When to use: Protecting OLTP ERP workloads from ad-hoc reporting or ETL spikes.
+  Runs in: sql; environment: both; risk: cfg
+- Command: CREATE WORKLOAD MAPPING "WM_BI_USER" WORKLOAD CLASS "WC_BI_REPORTS" SET 'USER NAME' = 'BI_REPORT_USER';
+  What it does: Maps all sessions logged in as BI_REPORT_USER to the WC_BI_REPORTS workload class.
+  When to use: Activating a workload class for a specific technical user, app name, or application user.
+  Runs in: sql; environment: both; risk: cfg
+- Command: SELECT * FROM M_ADMISSION_CONTROL_STATISTICS;
+  What it does: Shows how many requests were admitted, queued, or rejected by Admission Control.
+  When to use: Checking whether Admission Control kicked in during peak traffic or caused client 'system overloaded' errors.
+  Runs in: sql; environment: both; risk: ro
+
+Verified numbers and defaults (CPU Parallelism, Thread Monitoring, Workload Management & Admission Control):
+- Workload Class PRIORITY scale: 0 (lowest) to 9 (highest); default 5
+- STATEMENT MEMORY LIMIT unit in CREATE WORKLOAD CLASS: Gigabytes (GB)
+- Admission Control configuration section: indexserver.ini -> [admission_control]
+
+What goes wrong in production (CPU Parallelism, Thread Monitoring, Workload Management & Admission Control):
+- Symptom: CPU hits 100% and ERP response times collapse whenever ad-hoc BI reports run.
+  Likely cause: BI queries have no STATEMENT_THREAD_LIMIT or lower PRIORITY, grabbing every JobWorker core
+  First check: Query M_SERVICE_THREADS grouped by STATEMENT_HASH and USER_NAME/APPLICATION_NAME to confirm which workload owns the JobWorkers.
+  Fix: Create a Workload Class with lower PRIORITY, bounded STATEMENT_THREAD_LIMIT, and STATEMENT_MEMORY_LIMIT, and map the BI user/app to it.
+- Symptom: Workload Class was created and mapped, yet queries still ignore its memory cap.
+  Likely cause: Resource tracking (enable_tracking / memory_tracking) is disabled
+  Likely cause: Another more specific Workload Mapping matched first
+  Likely cause: Existing long-lived pooled sessions have not re-evaluated mapping
+  First check: Verify M_CONNECTIONS or M_EXPENSIVE_STATEMENTS for active WORKLOAD_CLASS_NAME and check M_INIFILE_CONTENTS for resource_tracking.
+  Fix: Enable resource tracking, check mapping precedence in WORKLOAD_MAPPINGS, and verify new statements pick up the class.
+- Symptom: Application receives 'request rejected by admission control' errors during normal daytime load.
+  Likely cause: Admission Control reject thresholds were configured too aggressively low, or genuine sustained CPU/memory saturation is underway
+  First check: Check M_ADMISSION_CONTROL_STATISTICS and M_ADMISSION_CONTROL_EVENTS alongside M_HOST_RESOURCE_UTILIZATION.
+  Fix: If system is truly saturated, address the CPU/RAM driver first; if thresholds are overly tight, tune queue/reject thresholds cautiously in non-prod.
+
+Do not (CPU Parallelism, Thread Monitoring, Workload Management & Admission Control):
+- Do not set global max_concurrency or default_statement_concurrency_limit to 1 globally; that destroys parallel columnar execution for everyone.
+- Do not set Admission Control reject thresholds so low that legitimate moderate bursts fail instead of queuing briefly.
+- Do not map critical SAP system/batch administration users into overly restrictive low-memory workload classes without testing.
+
+Weak answer vs strong answer (CPU Parallelism, Thread Monitoring, Workload Management & Admission Control):
+- Question: How do you stop BI reports from hurting ERP on the same database?
+  Weak answer: Give the ERP users a higher priority in a workload class so the database always serves them first. BI then only gets the CPU and memory that ERP does not need at that moment.
+  Strong answer: Map BI sessions to a workload class with statement and total memory limits, thread limits and lower priority, check the mapping applies, and use admission control as the safety net for overload.
+  Why the strong one wins: Caps protect better than priority alone.
+- Question: A workload class exists, but queries ignore its memory cap. Why?
+  Weak answer: Workload classes only take effect after a restart of the indexserver, so the database has to be restarted in a window before the memory cap starts working.
+  Strong answer: Either resource tracking is off, so memory cannot be measured per statement, or the mapping does not match the sessions. I check [resource_tracking] and the workload class shown for those sessions.
+  Why the strong one wins: Both checks are needed; no restart is required.
+- Question: What does admission control do?
+  Weak answer: It controls which users are allowed to log in, based on their roles and the time of day, and rejects connections from users who are not on the admission list.
+  Strong answer: It protects the system under overload: above configured CPU or memory thresholds new requests are queued, and above reject thresholds refused with a retryable error, so running work can finish.
+  Why the strong one wins: It is about load, not authentication.
+
+Official references (CPU Parallelism, Thread Monitoring, Workload Management & Admission Control):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s3_disk_rs: Disk Volumes, I/O, Data Volume Reclamation, Hybrid LOBs & Row Store Reorganization
+========================================================================
+
+Why interviewers ask about Disk Volumes, I/O, Data Volume Reclamation, Hybrid LOBs & Row Store Reorganization:
+Two notorious real-world HANA puzzles show up constantly in senior interviews: 'We archived 400 GB of data, why is /hana/data still 90% full?' and 'Row store is fragmented after big deletes, how do you shrink it safely?' This topic covers disk layout, reclamation, LOBs, and Row Store reorganization.
+
+Key points (Disk Volumes, I/O, Data Volume Reclamation, Hybrid LOBs & Row Store Reorganization):
+- Data volume files grow but do not shrink by themselves. Deleted data leaves free space inside the file.
+- RECLAIM DATAVOLUME gives space back to the file system. It is I/O heavy: run it off-peak.
+- Log volumes need low latency for small writes; data volumes need throughput at savepoints and loads.
+- Large LOBs live on disk and load on access. Their space comes back only after LOB garbage collection.
+- Row store memory comes in 64 MB segments and fragments after deletes. Reorganisation gives it back.
+
+Core concepts (Disk Volumes, I/O, Data Volume Reclamation, Hybrid LOBs & Row Store Reorganization):
+- On-prem SAP HANA isolates disk I/O across dedicated mount points: /hana/data/<SID> (data volumes holding persisted pages), /hana/log/<SID> (sequential synchronous redo log writes), /hana/shared/<SID> (binaries and global config), and /usr/sap (local instance files and trace directories).
+- Data Volume files on /hana/data grow dynamically as data increases, but they do NOT automatically shrink on the Linux filesystem when you delete or archive rows. Deleted pages become reusable free pages inside the data volume file. To physically return unused space to the OS filesystem, you run ALTER SYSTEM RECLAIM DATAVOLUME (leaving a sensible overhead margin, e.g., 120% of payload).
+- Hybrid LOBs (Large Objects such as NCLOB/BLOB) store small LOBs in memory alongside the column, while larger LOBs above a threshold (disk-based Hybrid LOBs) live on disk in the data volume and load into memory only when accessed. Unused/unreferenced LOB disk space can also linger until LOB garbage collection runs (ALTER SYSTEM RECLAIM LOB SPACE).
+- Row Store Memory is allocated in fixed-size 64 MB shared-memory segments. Deleting rows leaves free slots inside segments rather than immediately returning RAM to the OS, causing Row Store fragmentation. When fragmentation crosses thresholds (commonly >30% free space and sufficient size), you inspect M_RS_MEMORY and perform Row Store Reorganization (online reorganization in modern HANA 2.0 or offline during restart depending on version/segment layout).
+
+How it works (Disk Volumes, I/O, Data Volume Reclamation, Hybrid LOBs & Row Store Reorganization):
+- Check physical vs used payload inside data volumes via M_VOLUME_FILES / M_DATA_VOLUME_STATISTICS (TOTAL_SIZE vs USED_SIZE) before assuming you need to buy more disk.
+- If USED_SIZE is far smaller than TOTAL_SIZE after a major archive/drop, run ALTER SYSTEM RECLAIM DATAVOLUME '<host>:<port>' 120 DEFRAGMENT during a low-I/O window (note: it generates heavy I/O and can lengthen savepoints while running).
+- Check I/O latency and throughput separately for DATA and LOG volumes using M_VOLUME_IO_TOTAL_STATISTICS and M_VOLUME_IO_DETAILED_STATISTICS.
+- Check Row Store fragmentation by comparing ALLOCATED_SIZE vs USED_SIZE in M_RS_MEMORY; if heavily fragmented, follow SAP's documented online or restart-based Row Store reorganization procedure.
+
+Deep dive: Why df still says full after deleting 500 GB [topic s3_disk_rs]
+In one line: Deletes free pages inside the data volume file, not on the file system. Compare used and total size per volume.
+Shadow paging needs free blocks to write new page versions, so a data volume always has some internal free space. That is why the overhead factor exists. Reclaiming to 100% would only make the file grow again at the next busy savepoints.
+RECLAIM moves pages around and writes a lot. It can lengthen savepoints while it runs, so schedule it off-peak and watch M_SAVEPOINTS.
+  Measure | Example
+  Data volume file (TOTAL_SIZE) | 1.8 TB
+  Payload (USED_SIZE) | 1.2 TB
+  Target with 120% | 1.44 TB
+  Returned to file system | ~360 GB
+  Code:
+    SELECT HOST, PORT, FILE_TYPE,
+      ROUND(USED_SIZE/1024/1024/1024,0)  AS USED_GB,
+      ROUND(TOTAL_SIZE/1024/1024/1024,0) AS FILE_GB
+    FROM M_VOLUME_FILES WHERE FILE_TYPE = 'DATA';
+    
+    ALTER SYSTEM RECLAIM DATAVOLUME 'hana01:30003' 120 DEFRAGMENT;
+Self-check question: Payload is 1.2 TB and the data volume file is 1.8 TB. What does RECLAIM DATAVOLUME 120 aim for?
+Self-check answer: 1.2 TB x 120% = 1.44 TB, so it tries to return about 360 GB to the file system.
+
+Worked example: Getting disk back after an archiving project [topic s3_disk_rs]
+Situation: Archiving removed 500 GB of finance documents. /hana/data is still 92% full and the storage team wants to know why.
+Step 1: Check payload versus file size per data volume (query above). Suppose payload fell from 1.7 TB to 1.2 TB, file still 1.8 TB.
+Step 2: Check that the space is not needed soon: growth is 30 GB a month, so 360 GB covers a year.
+Step 3: Schedule RECLAIM DATAVOLUME with 120 on a Sunday morning, one volume at a time, and watch savepoint durations while it runs.
+Step 4: Confirm with df and M_VOLUME_FILES afterwards, and tell the storage team the new baseline.
+Takeaway: Explain the difference between payload and file before anyone buys disk.
+
+Verified commands (Disk Volumes, I/O, Data Volume Reclamation, Hybrid LOBs & Row Store Reorganization):
+- Command: SELECT HOST, PORT, FILE_TYPE, ROUND(USED_SIZE/1024/1024/1024, 1) AS USED_GB, ROUND(TOTAL_SIZE/1024/1024/1024, 1) AS ALLOC_GB FROM M_VOLUME_FILES ORDER BY TOTAL_SIZE DESC;
+  What it does: Compares actual used payload against allocated OS file size for data and log volumes.
+  When to use: Investigating why /hana/data stays full after large table drops or archiving.
+  Runs in: sql; environment: onprem; risk: ro
+- Command: SELECT HOST, PORT, TYPE, PATH, TOTAL_READS, TOTAL_WRITES, ROUND(TOTAL_WRITE_TIME/NULLIF(TOTAL_WRITES,0)/1000, 2) AS AVG_WRITE_MS FROM M_VOLUME_IO_TOTAL_STATISTICS;
+  What it does: Shows cumulative read/write counts and average write latency per data and log volume.
+  When to use: Checking whether /hana/data or /hana/log storage latency is degrading savepoints or commits.
+  Runs in: sql; environment: both; risk: ro
+- Command: ALTER SYSTEM RECLAIM DATAVOLUME 'hana01:30003' 120 DEFRAGMENT;
+  What it does: Defragments and shrinks the data volume file down to ~120% of its actual used payload, returning free space to /hana/data.
+  When to use: Reclaiming OS disk space in a low-load maintenance window after large archiving or table drops.
+  Runs in: sql; environment: onprem; risk: cfg
+- Command: SELECT HOST, PORT, CATEGORY, ROUND(ALLOCATED_SIZE/1024/1024, 1) AS ALLOC_MB, ROUND(USED_SIZE/1024/1024, 1) AS USED_MB, ROUND(FREE_SIZE/1024/1024, 1) AS FREE_MB FROM M_RS_MEMORY;
+  What it does: Displays Row Store memory allocation, used space, and fragmented free space across categories.
+  When to use: Evaluating whether Row Store fragmentation justifies reorganization.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT SCHEMA_NAME, TABLE_NAME, COLUMN_NAME, ROUND(DISK_SIZE/1024/1024/1024, 2) AS LOB_DISK_GB, ROUND(MEMORY_SIZE/1024/1024, 1) AS LOB_MEM_MB FROM M_TABLE_LOB_STATISTICS ORDER BY DISK_SIZE DESC;
+  What it does: Identifies tables with massive Hybrid LOB footprints on disk and in memory.
+  When to use: Diagnosing unexplained /hana/data disk consumption caused by document/attachment LOBs.
+  Runs in: sql; environment: both; risk: ro
+
+Verified numbers and defaults (Disk Volumes, I/O, Data Volume Reclamation, Hybrid LOBs & Row Store Reorganization):
+- Common RECLAIM DATAVOLUME overhead percentage: 105 to 120 recommended (minimum 105); 120 leaves 20% headroom above payload
+
+What goes wrong in production (Disk Volumes, I/O, Data Volume Reclamation, Hybrid LOBs & Row Store Reorganization):
+- Symptom: Team archived and deleted 500 GB of data, yet Linux df -h still shows /hana/data 92% full.
+  Likely cause: HANA keeps freed pages inside the pre-allocated data volume file for reuse rather than shrinking the OS file automatically
+  First check: Query M_VOLUME_FILES to compare USED_SIZE vs TOTAL_SIZE (and check M_TABLE_LOB_STATISTICS if LOBs were deleted).
+  Fix: Schedule ALTER SYSTEM RECLAIM DATAVOLUME '<host>:<port>' 120 DEFRAGMENT in a low-load window to shrink the physical file cleanly.
+- Symptom: Running ALTER SYSTEM RECLAIM DATAVOLUME during peak daytime traffic causes savepoint stalls and user timeouts.
+  Likely cause: Data volume defragmentation moves high volumes of disk pages and contends heavily with savepoint I/O
+  First check: Check M_SAVEPOINTS and M_VOLUME_IO_TOTAL_STATISTICS during the operation.
+  Fix: Always schedule RECLAIM DATAVOLUME in a quiet maintenance window, and leave a ~120% buffer instead of shrinking down to 100%.
+- Symptom: Row Store uses 60 GB of Allocated RAM in M_RS_MEMORY even though USED_SIZE dropped to 18 GB after purging staging tables.
+  Likely cause: 64 MB Row Store shared-memory segments are sparsely fragmented across pages and cannot be freed automatically without reorganization
+  First check: Check M_RS_MEMORY (FREE_SIZE vs ALLOCATED_SIZE) and search SAP Notes for: HANA row store reorganization.
+  Fix: Execute SAP's documented online Row Store reorganization (or plan a controlled restart if legacy/offline conditions apply) during a change window.
+
+Do not (Disk Volumes, I/O, Data Volume Reclamation, Hybrid LOBs & Row Store Reorganization):
+- Do not shrink a data volume with payload overhead near 100% (e.g., 105); immediate post-shrink growth will force expensive file re-expansion. Common practice uses ~120%.
+- Do not run ALTER SYSTEM RECLAIM DATAVOLUME during peak business hours or concurrent full data backups.
+- Do not manually truncate or touch files inside /hana/data from the Linux shell.
+
+Weak answer vs strong answer (Disk Volumes, I/O, Data Volume Reclamation, Hybrid LOBs & Row Store Reorganization):
+- Question: We deleted lots of data but /hana/data is still full. Why?
+  Weak answer: Because HANA keeps deleted rows on disk until the next full data backup has completed, in case they are needed for recovery. After that backup the data volume files shrink automatically.
+  Strong answer: Deletes free pages inside the data volume file; the file itself does not shrink. I compare USED_SIZE and TOTAL_SIZE in M_VOLUME_FILES and, if worth it, run RECLAIM DATAVOLUME with an overhead such as 120 off-peak.
+  Why the strong one wins: Knowing files do not shrink and how to fix it is the expected answer.
+- Question: Which storage metric matters most for commit time?
+  Weak answer: Throughput of the data volume, because faster disks write the changed pages to disk quicker.
+  Strong answer: Write latency on the log volume for small writes. Commits wait on the log flush; data pages are written later at savepoints.
+  Why the strong one wins: It ties storage to the commit path from Stage 2.
+- Question: When would you reorganise the row store?
+  Weak answer: Every week as routine maintenance, because the row store always fragments under normal use and needs regular cleaning to keep startup times and memory under control.
+  Strong answer: When M_RS_MEMORY shows a large share of free space in a large row store, for example after purging big row tables, following the SAP Note procedure for the revision. Not as routine.
+  Why the strong one wins: Evidence-driven maintenance is the point.
+
+Official references (Disk Volumes, I/O, Data Volume Reclamation, Hybrid LOBs & Row Store Reorganization):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s3_linux: Linux Prerequisites for SAP HANA: THP, Swap, Kernel Parameters, Filesystems & NUMA
+========================================================================
+
+Why interviewers ask about Linux Prerequisites for SAP HANA: THP, Swap, Kernel Parameters, Filesystems & NUMA:
+On-prem SAP HANA performance depends directly on Linux OS tuning. Interviewers ask about Transparent Huge Pages, swap, saptune, XFS, and NUMA to check whether you can spot OS-level root causes that SQL tuning alone can never fix.
+
+Key points (Linux Prerequisites for SAP HANA: THP, Swap, Kernel Parameters, Filesystems & NUMA):
+- Use saptune (SLES) or the sap-hana tuned profile (RHEL) to apply SAP's OS settings. Do not hand-tune sysctl.
+- Transparent Huge Pages and automatic NUMA balancing cause stalls; follow SAP's current note for their values.
+- Swap is an emergency buffer only. Active swapping means a sizing or configuration failure.
+- On multi-socket hosts, HANA places memory and threads by NUMA node. Let it.
+- After any OS patch, verify the SAP profile again. Updates can reset settings.
+
+Core concepts (Linux Prerequisites for SAP HANA: THP, Swap, Kernel Parameters, Filesystems & NUMA):
+- SAP HANA runs exclusively on certified Enterprise Linux distributions (SLES for SAP Applications and RHEL for SAP Solutions). SAP provides automated tuning tools (saptune on SLES, tuned sap-hana profile on RHEL) to enforce certified OS settings consistently instead of editing sysctl files by hand.
+- Transparent Huge Pages (THP) must be DISABLED (never) on SAP HANA hosts. Linux THP background defragmentation/compaction causes sudden CPU spikes and unpredictable micro-stalls inside HANA's high-frequency memory allocator.
+- Swap space on a HANA host is kept minimal (often a small emergency buffer like 2 GB, never sized to replace physical RAM). If HANA ever starts actively swapping RAM pages to disk, in-memory latency collapses by orders of magnitude; active swapping is treated as a severe configuration or sizing failure.
+- NUMA (Non-Uniform Memory Access) on multi-socket servers means each CPU socket has fast local RAM and slower remote RAM across interconnects. SAP HANA is NUMA-aware and pins worker threads and table partitions to local NUMA nodes; disabling OS auto-NUMA balancing (kernel.numa_balancing = 0) prevents Linux from fighting HANA's own memory placement. Filesystems for /hana/data and /hana/log typically use XFS (or certified GPFS/NFS) with proper mount options and tuned Linux kernel/CPU C-state settings.
+
+How it works (Linux Prerequisites for SAP HANA: THP, Swap, Kernel Parameters, Filesystems & NUMA):
+- Before installing or upgrading HANA on Linux, apply the official SAP OS profile (saptune solution apply HANA on SLES, or tuned-adm profile sap-hana on RHEL).
+- Verify Transparent Huge Pages is [never] in /sys/kernel/mm/transparent_hugepage/enabled and kernel.numa_balancing = 0.
+- Verify CPU power management (C-states / frequency scaling) does not throttle cores into deep sleep states during low-to-burst transitions.
+- Monitor OS swap usage (free -m / vmstat) and cross-host/socket NUMA distribution in M_NUMA_NODES and M_HOST_RESOURCE_UTILIZATION.
+
+Deep dive: Why swap is a red alarm [topic s3_linux]
+In one line: In-memory access takes nanoseconds; a swapped page takes milliseconds. Even a little active swapping hurts badly.
+Usually the cause is the allocation limit set too close to physical RAM, another process on the host growing, or a second HANA instance sharing the host. The fix is to give Linux its share back, not to add more swap.
+Self-check question: vmstat shows steady si and so values in the thousands. What does it mean for HANA?
+Self-check answer: Pages are moving to and from swap all the time, so memory accesses that should be instant wait on disk. Treat it as an incident: find out what is using memory and whether the allocation limit leaves Linux enough.
+
+Deep dive: NUMA in one paragraph [topic s3_linux]
+In one line: Each CPU socket has its own RAM. Local is fast, remote is slower. HANA tries to keep data and the threads using it on the same socket.
+M_NUMA_NODES shows the nodes HANA sees, with cores and memory. On a 4-socket server, a heavy join that keeps reading remote memory runs noticeably slower than one that stays local. That is also why virtualised HANA must expose a correct NUMA layout to the guest.
+Self-check question: Why disable Linux automatic NUMA balancing on a HANA host?
+Self-check answer: Because HANA places memory and threads deliberately. Linux moving pages around in the background fights that placement and adds overhead.
+
+Verified commands (Linux Prerequisites for SAP HANA: THP, Swap, Kernel Parameters, Filesystems & NUMA):
+- Command: cat /sys/kernel/mm/transparent_hugepage/enabled
+  What it does: Checks whether Linux Transparent Huge Pages (THP) is disabled (should show [never]).
+  When to use: Pre-go-live OS audit or diagnosing unexplained CPU/memory latency stalls.
+  Runs in: os; environment: onprem; risk: ro
+- Command: free -h && vmstat 2 5
+  What it does: Checks physical memory, swap consumption (si/so columns), CPU wait (wa), and active paging.
+  When to use: Confirming whether the Linux host is swapping or experiencing high I/O wait.
+  Runs in: os; environment: onprem; risk: ro
+- Command: SELECT HOST, NODE_ID, ACTIVE_LOGICAL_CORE_COUNT, ROUND(MEMORY_SIZE/1024/1024/1024, 1) AS MEM_GB FROM M_NUMA_NODES;
+  What it does: Shows HANA's view of hardware NUMA sockets, logical cores, and local RAM per socket.
+  When to use: Checking NUMA topology balance on multi-socket servers.
+  Runs in: sql; environment: onprem; risk: ro
+- Command: sysctl kernel.numa_balancing vm.swappiness
+  What it does: Inspects live Linux kernel NUMA auto-balancing and swappiness parameters.
+  When to use: Auditing OS tuning during performance investigations.
+  Runs in: os; environment: onprem; risk: ro
+
+Verified numbers and defaults (Linux Prerequisites for SAP HANA: THP, Swap, Kernel Parameters, Filesystems & NUMA):
+- Transparent Huge Pages (THP) setting: never (disabled)
+- Recommended local filesystem for /hana/data and /hana/log: XFS (or certified shared filesystem like GPFS/NFS for scale-out)
+
+What goes wrong in production (Linux Prerequisites for SAP HANA: THP, Swap, Kernel Parameters, Filesystems & NUMA):
+- Symptom: After a Linux OS upgrade, HANA suffers random CPU spikes (high sys% CPU) and query stalls with no SQL change.
+  Likely cause: OS patch reset Transparent Huge Pages back to [always] or [madvise]
+  Likely cause: saptune / tuned profile was disabled or overridden after kernel update
+  First check: Check /sys/kernel/mm/transparent_hugepage/enabled and run saptune solution verify HANA (or tuned-adm verify on RHEL).
+  Fix: Reapply the certified SAP HANA OS tuning profile with the Linux admin team and disable THP cleanly.
+- Symptom: Entire HANA system slows to a crawl and vmstat shows heavy si/so swap activity.
+  Likely cause: global_allocation_limit set too close to physical RAM or unauthorized non-HANA processes pushed the host into swap
+  First check: Run free -h, vmstat 2 5, and ps aux --sort=-%mem to identify non-HANA memory consumers and check M_HOST_RESOURCE_UTILIZATION.
+  Fix: Stop unauthorized OS processes, lower global_allocation_limit to leave proper OS headroom, and never rely on swap for HANA RAM.
+- Symptom: CPU utilization looks uneven across sockets and cross-socket latency slows analytical joins on a 4-socket server.
+  Likely cause: Linux kernel.numa_balancing enabled and fighting HANA's internal NUMA scheduler
+  Likely cause: Asymmetric RAM DIMM population across hardware sockets
+  First check: Check sysctl kernel.numa_balancing, numactl --hardware, and M_NUMA_NODES.
+  Fix: Disable Linux kernel auto-NUMA balancing per SAP HANA OS guidance and verify symmetric hardware DIMM population.
+
+Do not (Linux Prerequisites for SAP HANA: THP, Swap, Kernel Parameters, Filesystems & NUMA):
+- Do not configure huge Linux swap partitions expecting HANA to spill cleanly to disk when RAM runs out; active swapping destroys HANA performance.
+- Do not leave Transparent Huge Pages enabled ([always]) on an on-prem HANA Linux server.
+- Do not manually hack random /etc/sysctl.conf numbers when saptune (SLES) or tuned sap-hana (RHEL) manages certified SAP baselines.
+
+Weak answer vs strong answer (Linux Prerequisites for SAP HANA: THP, Swap, Kernel Parameters, Filesystems & NUMA):
+- Question: How do you make sure Linux is configured correctly for HANA?
+  Weak answer: I copy the sysctl and kernel settings from another HANA server that works well, apply them by hand on the new host, and reboot. That guarantees both hosts behave the same way.
+  Strong answer: I apply SAP's profile with saptune on SLES or the sap-hana tuned profile on RHEL, verify it, and re-verify after every OS patch. Hand-copied settings drift and miss new recommendations.
+  Why the strong one wins: Tooling plus verification is the professional standard.
+- Question: Is a little swap usage acceptable on a HANA host?
+  Weak answer: Yes. Linux always swaps a little, so as long as the swap area is not full there is nothing to worry about. I size swap at about the size of RAM to be safe.
+  Strong answer: A small swap area as an emergency buffer is fine, but active swapping (si and so in vmstat) is not. It means memory is overcommitted, and I would look at the allocation limit and other processes.
+  Why the strong one wins: Allocated swap versus active swapping is the distinction.
+- Question: What is NUMA and why does HANA care?
+  Weak answer: It is a Linux feature for balancing memory between servers in a scale-out cluster, so each node has the same load. HANA uses it to move tables between hosts automatically.
+  Strong answer: On multi-socket servers each socket has local memory that is faster than remote memory. HANA places data and threads to stay local, so automatic NUMA balancing is switched off to avoid Linux undoing that placement.
+  Why the strong one wins: NUMA is about sockets within one host.
+
+Official references (Linux Prerequisites for SAP HANA: THP, Swap, Kernel Parameters, Filesystems & NUMA):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+

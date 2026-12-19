@@ -1,0 +1,673 @@
+SAP HANA DBA STUDY NOTES - STAGE 6: Security, Configuration & Lifecycle
+Covers: Roles, Auth, Encryption, ini & hdblcm
+Why this stage matters: Least-privilege administration, SYSTEM lockdown, layered configuration parameters, patching strategy, and data movement.
+Source: Godawari's HANA Mastery Studio, https://sensairaka.github.io/Godawaris-Learning-Hub/
+Only verified content is included. Items the app still flags for verification were removed (2 removed from this stage).
+
+========================================================================
+TOPIC s6_rbac: Users, Roles & Privileges (System, Object, Analytic, Application; Catalog vs Repository/HDI)
+========================================================================
+
+Why interviewers ask about Users, Roles & Privileges (System, Object, Analytic, Application; Catalog vs Repository/HDI):
+Every senior HANA DBA interview probes least-privilege security design. Interviewers test whether you know the privilege types, why direct grants to users create audit nightmares, and how Catalog Roles differ from design-time Repository / HDI roles.
+
+Key points (Users, Roles & Privileges (System, Object, Analytic, Application; Catalog vs Repository/HDI)):
+- Four privilege types: system (admin actions), object (SQL on objects), analytic (row filters on views), application.
+- Grant privileges to roles and roles to users. Direct grants to users are hard to audit and to remove.
+- Check EFFECTIVE_PRIVILEGES, which expands nested roles, not only what was granted directly.
+- Catalog roles belong to whoever created them. Design-time (HDI) roles are owned technically and transport cleanly.
+- An 'insufficient privilege' error carries a GUID. One procedure call tells you exactly what was missing.
+
+Core concepts (Users, Roles & Privileges (System, Object, Analytic, Application; Catalog vs Repository/HDI)):
+- In SAP HANA MDC, users, roles, and privileges are strictly isolated per database container (SYSTEMDB has its own users; each Tenant Database has its own users). Standard users can log in and create objects in their own schema; Restricted Users (CREATE RESTRICTED USER) start with zero default privileges, no PUBLIC role, and no HTTP/ODBC access unless explicitly granted - ideal for technical/reporting accounts.
+- SAP HANA enforces access through four main privilege types (plus package/structured privileges): System Privileges (database-wide admin actions like BACKUP ADMIN, USER ADMIN, DATABASE ADMIN, TRACE ADMIN), Object Privileges (SQL access on schemas, tables, views, procedures such as SELECT, INSERT, UPDATE, DELETE, EXECUTE), Analytic Privileges / SQL Analytic Privileges (row-level filtering on calculation views, e.g., restricting a user to Region='EMEA'), and Application Privileges (authorizing access to XS/XSA web application endpoints).
+- Catalog Roles (created at runtime via SQL CREATE ROLE) are owned by the user who created them and granted/revoked directly via SQL. If the creating user is later dropped with CASCADE, owned catalog roles and objects can be disrupted; they also do not transport cleanly across DEV -> QAS -> PRD landscapes without manual scripting.
+- Repository / HDI Roles (design-time roles: legacy XS Classic .hdbrole owned by _SYS_REPO, and modern XS Advanced / HANA Cloud HDI .hdbrole deployed via HDI containers) are defined as version-controlled source files, owned by technical runtime users rather than named individuals, and transported cleanly across DEV -> QAS -> PRD. Common practice: use Catalog Roles for DBA/operational infrastructure access and HDI/design-time roles for application schemas.
+
+How it works (Users, Roles & Privileges (System, Object, Analytic, Application; Catalog vs Repository/HDI)):
+- Design role hierarchy first: group privileges into functional roles (e.g., ROLE_DBA_OPS, ROLE_FIN_READONLY) -> grant roles to users or map them to enterprise LDAP groups.
+- Audit effective grants regularly using EFFECTIVE_PRIVILEGES (which expands nested roles cleanly) rather than checking only GRANTED_PRIVILEGES.
+- Keep technical/schema-owning users separate from human named DBA accounts, and prefer CREATE RESTRICTED USER for read-only integration or BI accounts.
+- Never grant DATA ADMIN or USER ADMIN casually; split duties (for example, BACKUP OPERATOR vs USER ADMIN vs AUDIT ADMIN) in regulated environments.
+
+Deep dive: How a privilege reaches a user [topic s6_rbac]
+In one line: User, role, nested role, privilege. Effective privileges are the sum along every path.
+  Level | Example | Seen in
+  User | J_SMITH | USERS
+  Role granted to user | ROLE_FIN_ANALYST | GRANTED_ROLES
+  Role inside that role | ROLE_FIN_RO | GRANTED_ROLES (grantee is a role)
+  Privilege | SELECT on schema FIN | GRANTED_PRIVILEGES
+  All of it expanded | Every path combined | EFFECTIVE_PRIVILEGES
+Self-check question: J_SMITH has no direct grant on FIN.GL, but can read it. How do you find out why?
+Self-check answer: Query EFFECTIVE_PRIVILEGES for J_SMITH on that object. It shows the grant and the role path it came through, including nested roles.
+
+Deep dive: Decoding 'insufficient privilege' [topic s6_rbac]
+In one line: The error message includes a GUID. Pass it to a system procedure and HANA tells you the missing privilege and object.
+  Code:
+    CALL SYS.GET_INSUFFICIENT_PRIVILEGE_ERROR_DETAILS('<guid from the error>', ?);
+Self-check question: A user gets 'insufficient privilege: Detailed info for this error can be found with guid 8F3...'. What do you run?
+Self-check answer: CALL SYS.GET_INSUFFICIENT_PRIVILEGE_ERROR_DETAILS('8F3...', ?) as a user allowed to see it. It returns the missing privilege, the object and the user.
+
+Deep dive: Ownership traps [topic s6_rbac]
+In one line: Grants depend on their grantor. Remove the grantor carelessly and the grants it made can go too.
+  Practice | Why
+  Create catalog roles with a technical admin user | Roles survive staff changes
+  Use design-time (HDI) roles for applications | Versioned, transportable, technically owned
+  Restricted users for integrations and BI | Start with no privileges and no PUBLIC role
+  Separate USER ADMIN, BACKUP, AUDIT duties | No single account can do and hide everything
+Self-check question: A DBA who left created all operational roles. Someone drops that user with CASCADE. What can break?
+Self-check answer: Roles and objects owned by that user, and privileges it granted, can disappear with it. Users suddenly lose access. Use technical owner users for roles, never a person's account.
+
+Worked example: Give a BI tool read access, the right way [topic s6_rbac]
+Situation: A BI tool needs read access to the FIN and SALES schemas, nothing else.
+Step 1: Create a restricted user so it starts with no privileges and no PUBLIC role, and allow only ODBC/JDBC access.
+  Code:
+    CREATE RESTRICTED USER BI_SVC PASSWORD "<strong password>" NO FORCE_FIRST_PASSWORD_CHANGE;
+    ALTER USER BI_SVC ENABLE CLIENT CONNECT;
+Step 2: Create a role that carries the access, owned by a technical admin user.
+  Code:
+    CREATE ROLE ROLE_BI_READ;
+    GRANT SELECT ON SCHEMA FIN TO ROLE_BI_READ;
+    GRANT SELECT ON SCHEMA SALES TO ROLE_BI_READ;
+    GRANT ROLE_BI_READ TO BI_SVC;
+Step 3: Check what the user can actually do.
+  Code:
+    SELECT PRIVILEGE, SCHEMA_NAME, OBJECT_NAME FROM EFFECTIVE_PRIVILEGES WHERE USER_NAME = 'BI_SVC';
+Step 4: Exclude BI_SVC from password expiry only if rotation is handled another way, and map it to a workload class (Stage 3).
+Takeaway: Restricted user, one role, verified effective privileges. Easy to audit, easy to remove.
+
+Verified commands (Users, Roles & Privileges (System, Object, Analytic, Application; Catalog vs Repository/HDI)):
+- Command: CREATE ROLE "ROLE_FIN_RO"; GRANT SELECT ON SCHEMA "FIN" TO "ROLE_FIN_RO";
+  What it does: Creates a runtime catalog role and grants read-only SELECT access on schema FIN.
+  When to use: Building least-privilege role-based access instead of direct user grants.
+  Runs in: sql; environment: both; risk: cfg
+- Command: CREATE USER "J_SMITH" PASSWORD "InitPass#2026" FORCE_FIRST_PASSWORD_CHANGE; GRANT "ROLE_FIN_RO" TO "J_SMITH";
+  What it does: Creates a named user forcing a password change on first login and assigns the role.
+  When to use: Provisioning a named individual account securely.
+  Runs in: sql; environment: both; risk: cfg
+- Command: SELECT USER_NAME, GRANTEE, PRIVILEGE, OBJECT_TYPE, SCHEMA_NAME, OBJECT_NAME, IS_VALID FROM EFFECTIVE_PRIVILEGES WHERE USER_NAME = 'J_SMITH' AND PRIVILEGE = 'SELECT';
+  What it does: Expands all direct and nested role grants to show a user's actual effective privileges.
+  When to use: Troubleshooting 'insufficient privilege' errors or auditing what a user can actually access.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT GRANTEE, ROLE_NAME, GRANTOR, IS_GRANTABLE FROM GRANTED_ROLES WHERE GRANTEE = 'J_SMITH';
+  What it does: Lists roles directly granted to a specific user or role.
+  When to use: Reviewing role memberships during access audits or offboarding.
+  Runs in: sql; environment: both; risk: ro
+- Command: CALL SYS.GET_INSUFFICIENT_PRIVILEGE_ERROR_DETAILS('<guid_from_error_message>', ?);
+  What it does: Decodes the exact missing privilege, object, and user behind a cryptic 'insufficient privilege: Not authorized' GUID.
+  When to use: Diagnosing permission failures cleanly without over-granting privileges by guesswork.
+  Runs in: sql; environment: both; risk: ro
+
+Verified numbers and defaults (Users, Roles & Privileges (System, Object, Analytic, Application; Catalog vs Repository/HDI)):
+- Built-in default role granted to standard (non-restricted) users: PUBLIC (Restricted Users do NOT receive PUBLIC)
+- Mandatory privilege-decoding procedure: SYS.GET_INSUFFICIENT_PRIVILEGE_ERROR_DETAILS('<guid>', ?)
+
+What goes wrong in production (Users, Roles & Privileges (System, Object, Analytic, Application; Catalog vs Repository/HDI)):
+- Symptom: A developer or user hits 'insufficient privilege: Detailed info for this error can be found with guid ...'.
+  Likely cause: Missing specific object, schema, or analytic privilege
+  Likely cause: Grant exists on a role that was never granted to the user, or HDI container role not assigned
+  First check: Run CALL SYS.GET_INSUFFICIENT_PRIVILEGE_ERROR_DETAILS('<guid>', ?) to see the exact missing privilege instead of guessing.
+  Fix: Add the minimal required privilege to the appropriate functional role (after approval) and verify.
+- Symptom: Dropping a departed DBA's named user account with CASCADE unexpectedly removes runtime roles or objects.
+  Likely cause: Operational catalog roles or application tables were created under a personal named user instead of a dedicated technical role/schema owner or HDI container
+  First check: Check ROLES.CREATOR and OWNERSHIP views before ever dropping a user account.
+  Fix: Deactivate departing human users first (ALTER USER ... DEACTIVATE USER NOW) rather than blindly running DROP USER ... CASCADE; assign object ownership to technical/HDI owners.
+- Symptom: Audit finding flags dozens of users with direct table grants and excessive DATA ADMIN / CATALOG READ privileges.
+  Likely cause: Admins granted privileges directly to individual users during incidents instead of using roles
+  First check: Audit GRANTED_PRIVILEGES where GRANTEE_TYPE = 'USER' and check EFFECTIVE_PRIVILEGES for admin system privileges.
+  Fix: Migrate direct grants into clean functional roles (or LDAP-mapped roles) and revoke direct user grants systematically.
+
+Do not (Users, Roles & Privileges (System, Object, Analytic, Application; Catalog vs Repository/HDI)):
+- Do not grant privileges directly to individual users; always put privileges into roles and grant roles to users (or map via LDAP).
+- Do not run DROP USER <name> CASCADE on a departed DBA without checking what catalog roles or objects they own; deactivate first.
+- Do not guess missing privileges by granting DATA ADMIN or MONITORING broadly; decode the exact GUID with GET_INSUFFICIENT_PRIVILEGE_ERROR_DETAILS.
+
+Weak answer vs strong answer (Users, Roles & Privileges (System, Object, Analytic, Application; Catalog vs Repository/HDI)):
+- Question: A user gets 'insufficient privilege'. How do you find what is missing?
+  Weak answer: I grant the user a broad role such as DATA ADMIN to see whether that fixes it, and if it does I narrow it down later when there is time.
+  Strong answer: I take the GUID from the error and call SYS.GET_INSUFFICIENT_PRIVILEGE_ERROR_DETAILS, which names the missing privilege and object. Then I add it to the right role, not directly to the user.
+  Why the strong one wins: Precise diagnosis beats over-granting.
+- Question: What is the difference between GRANTED_PRIVILEGES and EFFECTIVE_PRIVILEGES?
+  Weak answer: GRANTED_PRIVILEGES is the old view from HANA 1.0, and EFFECTIVE_PRIVILEGES replaced it in HANA 2.0 with the same content.
+  Strong answer: GRANTED_PRIVILEGES lists direct grants to a user or role. EFFECTIVE_PRIVILEGES expands everything a user really has, through all nested roles. Audits need the second.
+  Why the strong one wins: Nested roles hide access; the effective view reveals it.
+- Question: Why avoid creating roles with your personal admin account?
+  Weak answer: Because personal accounts usually have weaker passwords than technical accounts, so roles created by them are easier to misuse by an attacker.
+  Strong answer: Catalog roles and grants depend on their owner. When that account is dropped, roles and the access they give can go with it. A technical owner, or design-time roles, keeps access stable.
+  Why the strong one wins: Ownership is the hidden risk in HANA security.
+
+Official references (Users, Roles & Privileges (System, Object, Analytic, Application; Catalog vs Repository/HDI)):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+- Learning Journey: Becoming a Certified Database Administrator - SAP HANA: https://learning.sap.com/learning-journeys/becoming-a-certified-database-administrator-sap-hana
+
+========================================================================
+TOPIC s6_auth: Authentication Methods, Password Policy, hdbuserstore & Deactivating SYSTEM
+========================================================================
+
+Why interviewers ask about Authentication Methods, Password Policy, hdbuserstore & Deactivating SYSTEM:
+Every production security audit checks whether SYSTEM is deactivated, how enterprise SSO/LDAP works, how password lockouts are resolved safely, and how hdbuserstore keeps script credentials encrypted on Linux.
+
+Key points (Authentication Methods, Password Policy, hdbuserstore & Deactivating SYSTEM):
+- Authentication options: password, LDAP (with group-to-role mapping), Kerberos, SAML, X.509 and JWT.
+- The password policy controls length, layout, lifetime, history and lockout after failed logins.
+- Technical users often skip password expiry, but then need controlled rotation.
+- Deactivate SYSTEM only after named admins are created and tested. SYSTEM cannot be dropped.
+- A user that locks again right after unlocking means some client is still using an old password.
+
+Core concepts (Authentication Methods, Password Policy, hdbuserstore & Deactivating SYSTEM):
+- SAP HANA supports multiple authentication mechanisms configured per user: Username/Password (native HANA policy), LDAP (authenticates against corporate Active Directory/LDAP and supports LDAP Group-to-Role Authorization so role membership updates automatically at login), Kerberos (SPNEGO/SSO in Windows/AD domains), SAML 2.0 (web/SSO federation via corporate IdP), and X.509 Client Certificates / JWT (JSON Web Tokens, heavily used in SAP BTP, XSA, and SAP HANA Cloud).
+- Password Policy parameters live in indexserver.ini (or nameserver.ini for SYSTEMDB) under [password policy]: minimal length, character complexity, password lifetime, password history reuse count, and maximum_invalid_connect_attempts / password_lock_time (which lock a user after repeated bad logins to block brute-force attacks). Technical application users (like SAPHANADB) are commonly exempted from automatic password expiry (ALTER USER ... DISABLE PASSWORD LIFETIME) to avoid surprise midnight app outages, while rotating passwords under controlled change windows.
+- The Secure User Store (hdbuserstore) is an encrypted local OS-level credential store owned by <sid>adm (or app OS user). Storing connection endpoints and credentials under a named key (e.g., DEFAULT, BACKUP_KEY) lets hdbsql, backup scripts, and SAP ABAP work processes connect via 'hdbsql -U <KEY>' without putting cleartext passwords in shell scripts or ps -ef output.
+- Deactivating the SYSTEM user (and DBADMIN hygiene in HANA Cloud) is the first post-install hardening rule. The right sequence: (1) create at least two named administrative users (or separate USER ADMIN / SECURITY ADMIN accounts) with tested logins and verified emergency privileges; (2) verify named admins can log in and perform admin tasks; (3) deactivate SYSTEM via ALTER USER SYSTEM DEACTIVATE USER NOW (never drop SYSTEM - it is a built-in system user). If all named admins ever get locked out, an emergency on-prem recovery procedure exists using hdbindexserver/nameserver as <sid>adm during planned maintenance to reactivate/reset SYSTEM.
+
+How it works (Authentication Methods, Password Policy, hdbuserstore & Deactivating SYSTEM):
+- Post-install hardening: Log in as SYSTEM -> create named admin users (with separation of duties where required) -> test their logins in a fresh session -> run ALTER USER SYSTEM DEACTIVATE USER NOW.
+- For enterprise scale: configure an LDAP Provider -> map corporate AD/LDAP groups directly to HANA roles (ALTER ROLE ... SET LDAP GROUPS ...) so onboarding and offboarding happen centrally in AD.
+- For CLI/scripted jobs: run hdbuserstore SET <KEY> <host>:<port> <user> <password> (or interactive prompt) as <sid>adm, then execute hdbsql -U <KEY>.
+- If an admin or technical user gets locked out from invalid password attempts: check USERS (USER_DEACTIVATED, DEACTIVATION_TIME, LAST_INVALID_CONNECT_ATTEMPT) and view INVALID_CONNECT_ATTEMPTS, unlock with ALTER USER <user> ACTIVATE USER NOW / RESET CONNECT ATTEMPTS, and find the stale client or script sending the wrong password.
+
+Deep dive: Password policy parameters [topic s6_auth]
+In one line: A handful of parameters in [password policy] decide strength, rotation and lockout.
+Table: Defaults per the SAP HANA Security Guide; confirm in M_INIFILE_CONTENTS
+  Parameter | Controls | Default
+  minimal_password_length | Minimum length | 8
+  password_layout | Required character classes | A1a (upper, digit, lower)
+  maximum_password_lifetime | Days before expiry | 182
+  last_used_passwords | Passwords that cannot be reused | 5
+  maximum_invalid_connect_attempts | Failed logins before lock | 6
+  password_lock_time | Lock duration in minutes | 1440
+Self-check question: With maximum_invalid_connect_attempts at 6 and password_lock_time at 1440, what happens after six wrong passwords?
+Self-check answer: The user is locked for 1440 minutes, 24 hours, unless an admin resets the connect attempts earlier.
+
+Deep dive: Retiring SYSTEM safely [topic s6_auth]
+In one line: Create two named admins, prove they work in new sessions, then deactivate SYSTEM. Keep a documented break-glass procedure.
+  Step | Action
+  1 | Create two named admin users with the needed system privileges
+  2 | Log in with each in a new session and run an admin task
+  3 | ALTER USER SYSTEM DEACTIVATE USER NOW
+  4 | Store the emergency procedure and SYSTEM password in a vault
+  5 | Audit any reactivation of SYSTEM
+Self-check question: Why test the named admin in a new session before deactivating SYSTEM, instead of the session you are in?
+Self-check answer: Because the open session can hide problems like a wrong password policy, a missing privilege or a lockout. Only a fresh login proves the account works.
+
+Deep dive: LDAP group mapping [topic s6_auth]
+In one line: Map directory groups to HANA roles, and access follows the directory at each login.
+You set up an LDAP provider in HANA, then link roles to groups with ALTER ROLE ... ADD LDAP GROUP. Users created for LDAP authorization get roles from their groups instead of direct grants, which keeps access in one place.
+Self-check question: With LDAP group mapping, a person leaves the FIN_ANALYSTS group in Active Directory. What happens to their HANA role?
+Self-check answer: At their next login HANA reads the group membership again and the mapped role is no longer granted. Off-boarding happens in the directory.
+
+Worked example: The service user that locks every five minutes [topic s6_auth]
+Situation: ETL_SVC is locked. You unlock it, and it is locked again five minutes later.
+Step 1: Confirm the lock and the failed attempts.
+  Code:
+    SELECT USER_NAME, USER_DEACTIVATED, LAST_INVALID_CONNECT_ATTEMPT
+    FROM USERS WHERE USER_NAME = 'ETL_SVC';
+    SELECT * FROM INVALID_CONNECT_ATTEMPTS WHERE USER_NAME = 'ETL_SVC';
+Step 2: The password was changed yesterday. Some client still uses the old one. Find which: an audit policy on unsuccessful CONNECT records the client host and application.
+Step 3: Suppose the audit trail shows an old ETL server, etl02, retrying every few minutes. Update its stored credential (or switch it off).
+Step 4: Then reset and unlock the user, and watch it stay unlocked.
+  Code:
+    ALTER USER ETL_SVC RESET CONNECT ATTEMPTS;
+    ALTER USER ETL_SVC ACTIVATE USER NOW;
+Takeaway: Unlocking is not a fix. Find the client with the stale password, or the lock comes straight back.
+
+Verified commands (Authentication Methods, Password Policy, hdbuserstore & Deactivating SYSTEM):
+- Command: ALTER USER SYSTEM DEACTIVATE USER NOW;
+  What it does: Deactivates the default SYSTEM superuser once named admin accounts are created and verified.
+  When to use: Mandatory post-install security hardening in SYSTEMDB and each tenant.
+  Runs in: sql; environment: onprem; risk: cfg
+- Command: SELECT USER_NAME, USER_DEACTIVATED, DEACTIVATION_TIME, IS_PASSWORD_ENABLED, LAST_SUCCESSFUL_CONNECT, LAST_INVALID_CONNECT_ATTEMPT FROM USERS WHERE USER_NAME IN ('SYSTEM', 'SAPHANADB', 'DBA_ADMIN');
+  What it does: Checks user lock/deactivation status, invalid login attempt counts, and last connect times.
+  When to use: Diagnosing password lockouts or verifying SYSTEM is deactivated.
+  Runs in: sql; environment: both; risk: ro
+- Command: ALTER USER "DBA_ADMIN" RESET CONNECT ATTEMPTS; ALTER USER "DBA_ADMIN" ACTIVATE USER NOW;
+  What it does: Clears failed login lockout counters and reactivates a locked user account.
+  When to use: Unlocking a user after identifying and stopping the source of bad password attempts.
+  Runs in: sql; environment: both; risk: cfg
+- Command: hdbuserstore LIST
+  What it does: Lists all stored hdbuserstore keys, host/port endpoints, and usernames (passwords are never displayed).
+  When to use: Auditing configured CLI/ABAP connection endpoints after a port change or takeover.
+  Runs in: os; environment: onprem; risk: ro
+- Command: SELECT FILE_NAME, LAYER_NAME, SECTION, KEY, VALUE FROM M_INIFILE_CONTENTS WHERE SECTION = 'password policy';
+  What it does: Shows active password complexity, lifetime, and lockout thresholds.
+  When to use: Auditing password policy compliance or checking lockout thresholds.
+  Runs in: sql; environment: both; risk: ro
+
+Verified numbers and defaults (Authentication Methods, Password Policy, hdbuserstore & Deactivating SYSTEM):
+- Can the built-in SYSTEM user be dropped?: No - deactivate it with ALTER USER SYSTEM DEACTIVATE USER NOW
+- SAP HANA Cloud default admin user: DBADMIN (same hygiene: create named admins, restrict/protect DBADMIN)
+
+What goes wrong in production (Authentication Methods, Password Policy, hdbuserstore & Deactivating SYSTEM):
+- Symptom: Technical application user (e.g., SAPHANADB or ETL_SVC) locks out repeatedly every 5 minutes right after you unlock it.
+  Likely cause: A forgotten cron script, BI server, or secondary app node still holds the old password and keeps failing login until maximum_invalid_connect_attempts locks the account again
+  First check: Inspect USERS (LAST_INVALID_CONNECT_ATTEMPT) and the audit log / indexserver trace to find the CLIENT_HOST and CLIENT_IP sending the bad password.
+  Fix: Update the stale password (or hdbuserstore key) on the offending client host first, then unlock the user with RESET CONNECT ATTEMPTS.
+- Symptom: An admin deactivated SYSTEM BEFORE verifying their newly created named admin account could log in with USER ADMIN.
+  Likely cause: Premature deactivation left zero active users holding USER ADMIN privilege
+  First check: Check if any other named admin holds USER ADMIN in SYSTEMDB or the tenant.
+  Fix: If truly locked out of all admin users on-prem, schedule a brief maintenance window to run SAP's documented offline SYSTEM password/reactivation procedure as <sid>adm (search SAP Notes for: HANA reset SYSTEM password locked).
+- Symptom: Production ERP suddenly fails to connect at midnight with 'password expired' for the technical DB user.
+  Likely cause: Password lifetime policy applied to a technical service user without DISABLE PASSWORD LIFETIME or scheduled rotation
+  First check: Check USERS.PASSWORD_CHANGE_TIME and IS_PASSWORD_LIFETIME_CHECK_ENABLED.
+  Fix: Reset the password cleanly (updating hdbuserstore on all app servers) and configure DISABLE PASSWORD LIFETIME for technical users paired with a controlled vault rotation process.
+
+Do not (Authentication Methods, Password Policy, hdbuserstore & Deactivating SYSTEM):
+- Do not deactivate SYSTEM until you have tested logging into a fresh session with at least two named admin users holding USER ADMIN.
+- Do not unlock a repeatedly locking account ten times without checking audit/trace logs for the client IP hammering it with an old password.
+- Do not pass passwords directly on the hdbuserstore or hdbsql command line in shared shells where shell history records them.
+
+Weak answer vs strong answer (Authentication Methods, Password Policy, hdbuserstore & Deactivating SYSTEM):
+- Question: How do you retire the SYSTEM user?
+  Weak answer: Drop the SYSTEM user right after installation, because keeping a well-known superuser is a security risk that auditors always flag.
+  Strong answer: It cannot be dropped. I create named admins, test them in fresh sessions, then run ALTER USER SYSTEM DEACTIVATE USER NOW, and keep a documented, audited break-glass process.
+  Why the strong one wins: Knowing it cannot be dropped and the safe order.
+- Question: A technical user keeps locking. What do you do?
+  Weak answer: Raise maximum_invalid_connect_attempts so the user does not lock as quickly, and set password_lock_time lower so it unlocks by itself after a few minutes if it does lock.
+  Strong answer: Find the client still using the old password, through the audit trail for failed connects, fix its credential, then reset and unlock. Raising the limit only hides the problem and weakens security.
+  Why the strong one wins: Root cause instead of weakening the policy.
+- Question: Why might technical users be excluded from password expiry?
+  Weak answer: Because technical users are not used by people, so password security rules do not really apply to them and expiry is simply not needed.
+  Strong answer: Because an expired password at night stops the application. They are excluded with DISABLE PASSWORD LIFETIME, and the password is rotated in planned changes, stored in hdbuserstore or the application's secure store.
+  Why the strong one wins: It balances availability with a controlled rotation.
+
+Official references (Authentication Methods, Password Policy, hdbuserstore & Deactivating SYSTEM):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s6_audit_enc: Audit Policies, Encryption at Rest (Data/Log/Backup & Root Keys) & TLS/SSL Certificates (PSE)
+========================================================================
+
+Why interviewers ask about Audit Policies, Encryption at Rest (Data/Log/Backup & Root Keys) & TLS/SSL Certificates (PSE):
+Regulated enterprises audit every privileged action and mandate encryption both at rest and in transit. Interviewers test audit trail targets, the three encryption-at-rest scopes + root key rotation conceptually, and how to triage an expired TLS certificate outage.
+
+Key points (Audit Policies, Encryption at Rest (Data/Log/Backup & Root Keys) & TLS/SSL Certificates (PSE)):
+- Auditing needs global_auditing_state = true and targeted policies. Audit actions that matter, not every SELECT.
+- Audit to syslog or a SIEM for tamper resistance; table trails need housekeeping.
+- Encryption at rest has three scopes: data volumes, log volumes and backups, each with its own root key.
+- Back up root keys before activating new ones, and store them outside the host.
+- An expired TLS certificate drops clients and replication at once. Alert well before VALID_TO.
+
+Core concepts (Audit Policies, Encryption at Rest (Data/Log/Backup & Root Keys) & TLS/SSL Certificates (PSE)):
+- Audit Policies track who ran sensitive database actions (such as GRANT/REVOKE, ALTER USER, STOP DATABASE, ALTER SYSTEM CONFIGURATION, failed logins, or SELECT on sensitive PII tables). Auditing requires global_auditing_state = true plus one or more CREATE AUDIT POLICY definitions targeting a trail: Database Table (CS_AUDIT_LOG - easiest to query via SQL, must be rotated/housekept), Syslog (Linux syslog/SIEM forwarding - best for tamper resistance and avoiding DB bloat), or CSV file.
+- Encryption at Rest in SAP HANA has three independent scopes: Data Volume Encryption (encrypts /hana/data pages), Redo Log Encryption (encrypts /hana/log segments), and Backup Encryption (encrypts outgoing data/log backups). HANA uses an internal key hierarchy: data/log/backup pages are encrypted by internal page/backup keys, which are themselves wrapped by three separate Root Keys stored in the Instance Secure Store (SSFS) or Local Secure Store (LSS) / external KMS.
+- Root Key Management & Rotation (conceptual): you NEVER edit SSFS files by hand. To rotate root keys (for compliance or post-system-copy hygiene), you follow a safe workflow: (1) set/verify the root key backup password; (2) generate a new root key (ALTER SYSTEM PERSISTENCE ENCRYPTION / BACKUP ENCRYPTION / APPLICATION ENCRYPTION); (3) back up the new root key securely BEFORE activating it; (4) activate the new root key so new writes/backups use it (and re-encrypt existing pages if required).
+- Encryption in Transit (TLS/SSL) protects SQL client connections, HSR replication channels, and Cockpit/HTTPS endpoints using Personal Security Environments (PSEs) managed via SQL (CREATE PSE, SET PSE ... PURPOSE SSL, ALTER PSE ... ADD CERTIFICATE) or SAP HANA Cockpit. If a server TLS certificate expires without renewal, every TLS-enforcing client or HSR link fails immediately with handshake/certificate errors.
+
+How it works (Audit Policies, Encryption at Rest (Data/Log/Backup & Root Keys) & TLS/SSL Certificates (PSE)):
+- Auditing: Enable global_auditing_state = true -> create targeted policies (avoid auditing every single SELECT on all schemas or audit tables will explode!) -> route to SYSLOG/SIEM or schedule regular CS_AUDIT_LOG cleanup.
+- Encryption at Rest: Check current status in M_PERSISTENCE_ENCRYPTION_STATUS and M_BACKUP_CONFIGURATION -> ensure root key backups are safely stored in an external vault outside the HANA host.
+- TLS/SSL & PSEs: Query CERTIFICATES and PSES regularly for VALID_TO expiration dates (alert at 60/30/14 days) -> import renewed CA-signed certificates into the SSL PSE before expiry and verify TLS handshakes.
+
+Deep dive: Designing audit policies [topic s6_audit_enc]
+In one line: Audit changes to who can do what, and access to sensitive data. Skip high-volume noise.
+Audit levels go from EMERGENCY through ALERT, CRITICAL, WARNING to INFO. Syslog trails go to the OS and can be forwarded to a SIEM where DBAs cannot change them; a table trail (CS_AUDIT_LOG) is easy to query but needs regular cleanup and is in the hands of the people it audits.
+  Audit | Level | Why
+  GRANT, REVOKE, CREATE / ALTER / DROP USER | CRITICAL | Who changed access
+  System configuration changes | CRITICAL | Who changed the system
+  Unsuccessful CONNECT | WARNING | Brute force, stale passwords
+  SELECT on PII tables only | INFO | Who read sensitive data
+  Every SELECT everywhere | - | Do not: volume explodes
+Self-check question: Someone proposes auditing every SELECT on all schemas. A busy system runs 50 million SELECTs a day. What happens?
+Self-check answer: 50 million audit records a day, about 18 billion a year. The audit trail becomes the biggest thing in the database. Audit SELECT only on specific sensitive tables.
+
+Deep dive: The key hierarchy [topic s6_audit_enc]
+In one line: Pages are encrypted with internal keys, which are encrypted with root keys, which live in a secure store.
+Rotation order: set the root key backup password, generate a new key, back it up, then activate it. Activating before backing up risks writing data no saved key can read.
+  Scope | Encrypts | Key used
+  Data volume encryption | /hana/data pages | Persistence root key
+  Log volume encryption | /hana/log segments | Log root key
+  Backup encryption | Data and log backups | Backup root key
+  Root keys | The keys above | Instance secure store (SSFS) or LSS
+Self-check question: You lose the instance secure store and have no root key backup. Can you still restore an encrypted backup elsewhere?
+Self-check answer: No. Without the backup root key the backup cannot be decrypted. That is why root key backups are stored outside the host and tested.
+
+Deep dive: Certificates: dates that stop production [topic s6_audit_enc]
+In one line: TLS certificates expire on a known date. Put that date in monitoring months ahead.
+  Code:
+    SELECT SUBJECT_DISTINGUISHED_NAME, VALID_TO,
+      DAYS_BETWEEN(CURRENT_DATE, VALID_TO) AS DAYS_LEFT
+    FROM CERTIFICATES ORDER BY VALID_TO;
+Self-check question: At midnight, SQL clients and HSR both fail with 'certificate expired'. Why both at once?
+Self-check answer: They likely use the same certificate or PSE. When it expired, every TLS connection that relies on it failed.
+
+Worked example: Size an audit trail before switching it on [topic s6_audit_enc]
+Situation: Compliance wants auditing of all privilege changes and every read of the CUSTOMER_PII table. The table is read 200,000 times a day.
+Step 1: Privilege changes: tens per day at most, negligible.
+Step 2: Reads of CUSTOMER_PII: 200,000 records a day, about 73 million a year. At roughly 1 KB per record, that is about 73 GB a year if kept in a table.
+Step 3: Decide the trail: syslog forwarded to the SIEM keeps it out of HANA and out of DBA hands. If a table trail is required, agree retention and a cleanup job.
+Step 4: Create the policies and check they are active.
+  Code:
+    CREATE AUDIT POLICY AUD_PII_READ AUDITING SUCCESSFUL SELECT
+      ON CRM.CUSTOMER_PII LEVEL INFO;
+    ALTER AUDIT POLICY AUD_PII_READ ENABLE;
+    SELECT AUDIT_POLICY_NAME, IS_AUDIT_POLICY_ACTIVE, TRAIL_TYPE FROM AUDIT_POLICIES;
+  Policy | Records per year | Approx. size
+  Privilege changes | ~10,000 | ~10 MB
+  CUSTOMER_PII reads | ~73 million | ~73 GB
+Takeaway: Do the volume sum before enabling a read audit. It decides where the trail must go.
+
+Verified commands (Audit Policies, Encryption at Rest (Data/Log/Backup & Root Keys) & TLS/SSL Certificates (PSE)):
+- Command: CREATE AUDIT POLICY "AUD_PRIV_CHANGES" AUDITING ALL GRANT PRIVILEGE, REVOKE PRIVILEGE, CREATE USER, ALTER USER, DROP USER, SYSTEM CONFIGURATION CHANGE LEVEL CRITICAL; ALTER AUDIT POLICY "AUD_PRIV_CHANGES" ENABLE;
+  What it does: Creates and activates a targeted audit policy logging user/privilege and configuration changes.
+  When to use: Baseline security hardening without flooding the audit trail with routine SELECT noise.
+  Runs in: sql; environment: both; risk: cfg
+- Command: SELECT AUDIT_POLICY_NAME, EVENT_STATUS, EVENT_LEVEL, IS_AUDIT_POLICY_ACTIVE, TRAIL_TYPE FROM AUDIT_POLICIES;
+  What it does: Lists all configured audit policies, whether active, and which audit trail they write to.
+  When to use: Auditing compliance posture or checking why expected events are not logged.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT * FROM M_PERSISTENCE_ENCRYPTION_STATUS;
+  What it does: Shows whether Data Volume and Redo Log encryption are active and the status of root keys.
+  When to use: Verifying encryption-at-rest compliance or checking key rotation progress.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT CERTIFICATE_ID, SUBJECT_DISTINGUISHED_NAME, ISSUER_DISTINGUISHED_NAME, VALID_FROM, VALID_TO FROM CERTIFICATES ORDER BY VALID_TO ASC;
+  What it does: Lists installed X.509/TLS certificates sorted soonest-to-expire first.
+  When to use: Proactive certificate expiry checks or diagnosing sudden TLS handshake outages.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT p.PSE_NAME, p.PURPOSE, pc.CERTIFICATE_ID FROM PSES p JOIN PSE_CERTIFICATES pc ON p.PSE_NAME = pc.PSE_NAME;
+  What it does: Shows which certificates are bound to which PSE purposes (SSL, SAML, JWT, X509, LDAP).
+  When to use: Checking which PSE holds an expired server or CA certificate.
+  Runs in: sql; environment: both; risk: ro
+
+Verified numbers and defaults (Audit Policies, Encryption at Rest (Data/Log/Backup & Root Keys) & TLS/SSL Certificates (PSE)):
+- Three encryption-at-rest scopes: Data volumes, Redo log volumes, and Backups (each backed by root keys)
+- Audit trail targets: TABLE (CS_AUDIT_LOG), SYSLOG (Linux/SIEM), CSV
+- Certificate renewal warning cadence: Common practice: automated alerts at 60, 30, and 14 days before CERTIFICATES.VALID_TO
+
+What goes wrong in production (Audit Policies, Encryption at Rest (Data/Log/Backup & Root Keys) & TLS/SSL Certificates (PSE)):
+- Symptom: CS_AUDIT_LOG grows to 120 GB in RAM/disk and slows down the tenant.
+  Likely cause: Overly broad audit policy set to 'AUDITING ALL SELECT' on every schema writing to database table trail with no retention truncation
+  First check: Check AUDIT_POLICIES for broad SELECT policies and check size of _SYS_AUDIT.CS_AUDIT_LOG in M_CS_TABLES.
+  Fix: Narrow audit policies to privileged actions and specific sensitive tables, forward to SYSLOG/SIEM where possible, and archive/truncate CS_AUDIT_LOG per retention policy.
+- Symptom: At midnight, all application TLS connections and HSR replication drop simultaneously with 'SSL handshake failed: certificate expired'.
+  Likely cause: Server SSL certificate inside the HANA SSL PSE expired without renewal
+  First check: Connect locally on the host via hdbsql (or check CERTIFICATES / PSE_CERTIFICATES) to confirm VALID_TO < current date.
+  Fix: Import the renewed CA-signed certificate chain into the SSL PSE via SQL or Cockpit (and update peer trust if needed), verify TLS handshakes recover, and add 60/30-day certificate expiry alerts.
+- Symptom: Root key change fails or refuses to activate.
+  Likely cause: New root key was generated but never backed up first (HANA blocks activation until key backup is confirmed in modern releases)
+  First check: Check M_ENCRYPTION_OVERVIEW / M_PERSISTENCE_ENCRYPTION_STATUS for key state.
+  Fix: Execute the password-protected root key backup cleanly, vault the backup file off-host, then activate the new root key.
+
+Do not (Audit Policies, Encryption at Rest (Data/Log/Backup & Root Keys) & TLS/SSL Certificates (PSE)):
+- Do not enable 'AUDITING ALL SELECT' across the entire database to a database table trail; it will bloat RAM/disk rapidly and kill performance.
+- Do not activate a newly generated encryption root key without safely backing it up and storing the backup off-host first.
+- Do not disable TLS encryption in production as a quick fix for an expired certificate; replace the expired certificate cleanly in the PSE.
+
+Weak answer vs strong answer (Audit Policies, Encryption at Rest (Data/Log/Backup & Root Keys) & TLS/SSL Certificates (PSE)):
+- Question: How do you design auditing without hurting the system?
+  Weak answer: Turn on auditing for every action at INFO level, so nothing is missed, then remove policies later if the audit log gets too big for the system.
+  Strong answer: Audit privilege and configuration changes, failed logins and reads of specific sensitive tables, estimate the volume, and send the trail to syslog or a SIEM so it is tamper-resistant and does not grow inside HANA.
+  Why the strong one wins: Targeted, sized and tamper-resistant.
+- Question: What do you need to protect when using backup encryption?
+  Weak answer: Nothing extra. The encryption keys are stored inside the backup itself, so the backup can be restored on any host without preparation.
+  Strong answer: The backup root key: back it up with a password, store it outside the host, and test restoring an encrypted backup on another system. Without it the backups are unreadable.
+  Why the strong one wins: Keys stored apart from backups is the whole point.
+- Question: How do you avoid a certificate-expiry outage?
+  Weak answer: Renew certificates as soon as users report TLS connection errors, then restart the affected services so they load the new certificate.
+  Strong answer: Monitor VALID_TO in CERTIFICATES with alerts at 60, 30 and 14 days, renew into the PSE ahead of time, and test TLS for clients and replication after the change.
+  Why the strong one wins: Expiry dates are known in advance; outages from them are avoidable.
+
+Official references (Audit Policies, Encryption at Rest (Data/Log/Backup & Root Keys) & TLS/SSL Certificates (PSE)):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s6_config: Configuration Layers (ini Files), ALTER SYSTEM ALTER CONFIGURATION & Restart Parameters
+========================================================================
+
+Why interviewers ask about Configuration Layers (ini Files), ALTER SYSTEM ALTER CONFIGURATION & Restart Parameters:
+Misunderstanding HANA's layered configuration hierarchy causes endless 'I edited global.ini, why didn't my change take effect?' bugs. Interviewers test the four layers, precedence order, why you edit via SQL/Cockpit instead of vi on Linux, and how to know which parameters need a restart.
+
+Key points (Configuration Layers (ini Files), ALTER SYSTEM ALTER CONFIGURATION & Restart Parameters):
+- Layers from lowest to highest: DEFAULT, SYSTEM, HOST, DATABASE. The highest one that is set wins.
+- Change parameters with ALTER SYSTEM ALTER CONFIGURATION, never by editing .ini files.
+- UNSET removes a layer's value so the next lower layer applies again.
+- Some parameters need a restart. Check before you change them in production.
+- M_INIFILE_CONTENT_HISTORY shows who changed what and when.
+
+Core concepts (Configuration Layers (ini Files), ALTER SYSTEM ALTER CONFIGURATION & Restart Parameters):
+- SAP HANA stores configuration in service-specific .ini files (most commonly global.ini for system-wide persistence/memory/backup/HSR settings, indexserver.ini for SQL/WLM/mergedog/admission control, nameserver.ini for topology/SYSTEMDB, and daemon.ini for service startup).
+- Every parameter resolves across four Configuration Layers in strict precedence from lowest to highest: (1) DEFAULT (SAP built-in factory defaults), (2) SYSTEM (applies to all hosts and tenants in the HANA system), (3) HOST (overrides SYSTEM for one specific Linux host in scale-out), and (4) DATABASE (overrides SYSTEM/HOST for one specific Tenant Database in MDC).
+- Never edit .ini files manually with vi/nano on Linux while HANA is running unless explicitly instructed during offline recovery. Always use SQL ALTER SYSTEM ALTER CONFIGURATION (...) SET (...) WITH RECONFIGURE (or SAP HANA Cockpit), which validates syntax, propagates changes cleanly across scale-out hosts, logs to the audit trail, and applies online parameters immediately via WITH RECONFIGURE.
+- Some parameters are online/dynamic (take effect immediately with WITH RECONFIGURE, e.g., statement_memory_limit, enable_auto_log_backup, enable_full_sync, savepoint_interval_s), while others are offline/static and require a service or instance restart (e.g., certain low-level persistence, port, or memory allocator boot parameters). Always check M_CONFIGURATION_PARAMETER_VALUES or M_INIFILE_CONTENT_HISTORY / RESTART_REQUIRED indicators instead of guessing.
+
+How it works (Configuration Layers (ini Files), ALTER SYSTEM ALTER CONFIGURATION & Restart Parameters):
+- Inspect effective values AND every overriding layer in M_INIFILE_CONTENTS (never trust looking only at one file on disk).
+- Check whether a parameter requires a restart before changing it in production by inspecting M_CONFIGURATION_PARAMETER_VALUES (RESTART_REQUIRED column) or SAP Help.
+- Apply changes using ALTER SYSTEM ALTER CONFIGURATION ('<file>.ini', '<LAYER>', ['<host_or_db>']) SET ('<section>', '<key>') = '<value>' WITH RECONFIGURE (or UNSET to revert cleanly to the lower layer).
+- Verify the active effective value in M_INIFILE_CONTENTS and track historical parameter changes (who changed what and when) in M_INIFILE_CONTENT_HISTORY.
+
+Deep dive: Which value wins [topic s6_config]
+In one line: Look at every layer that has the key. The most specific one decides.
+  Layer | statement_memory_limit | Applies to
+  DEFAULT | 0 (no limit) | Everyone, unless overridden
+  SYSTEM | 64 | All tenants and hosts
+  DATABASE (PRD) | 32 | Tenant PRD only
+  Result for QAS | 64 | -
+  Result for PRD | 32 | -
+  Code:
+    SELECT FILE_NAME, LAYER_NAME, TENANT_NAME, HOST, SECTION, KEY, VALUE
+    FROM M_INIFILE_CONTENTS WHERE KEY = 'statement_memory_limit';
+Self-check question: statement_memory_limit is 64 at SYSTEM and 32 at DATABASE for PRD. What does tenant QAS use? And PRD?
+Self-check answer: QAS uses 64 (SYSTEM). PRD uses 32, because its DATABASE layer overrides SYSTEM.
+
+Deep dive: SET, UNSET and RECONFIGURE [topic s6_config]
+In one line: SET writes a value at one layer; UNSET removes it; WITH RECONFIGURE applies it now where possible.
+  Code:
+    ALTER SYSTEM ALTER CONFIGURATION ('global.ini','DATABASE','PRD')
+      UNSET ('memorymanager','statement_memory_limit') WITH RECONFIGURE;
+Self-check question: You want PRD to go back to whatever the SYSTEM layer says. Do you SET PRD's value to 64, or UNSET it?
+Self-check answer: UNSET it at the DATABASE layer. Setting 64 would hide future SYSTEM changes from PRD.
+
+Deep dive: Online or restart? [topic s6_config]
+In one line: Many parameters apply at once with RECONFIGURE. Some only take effect after a restart. Check first.
+Plan restart-only changes into a maintenance window, and in clustered systems use maintenance mode. Document the old value from M_INIFILE_CONTENT_HISTORY so you can roll back.
+Self-check question: You changed a parameter with WITH RECONFIGURE and nothing changed. What do you check?
+Self-check answer: Whether the parameter needs a restart (M_CONFIGURATION_PARAMETER_VALUES has a restart indicator in current revisions), and whether a higher layer overrides it.
+
+Worked example: The change that did nothing [topic s6_config]
+Situation: You raised a memory parameter at the SYSTEM layer with RECONFIGURE. Tenant PRD still behaves as before.
+Step 1: List every layer for that key.
+  Code:
+    SELECT LAYER_NAME, TENANT_NAME, HOST, VALUE FROM M_INIFILE_CONTENTS
+    WHERE SECTION = 'memorymanager' AND KEY = 'statement_memory_limit';
+Step 2: A DATABASE-layer value for PRD exists, set months ago. It overrides your SYSTEM change.
+Step 3: Find out who set it and why.
+  Code:
+    SELECT TIME, USER_NAME, LAYER_NAME, VALUE, PREV_VALUE
+    FROM M_INIFILE_CONTENT_HISTORY WHERE KEY = 'statement_memory_limit' ORDER BY TIME DESC;
+Step 4: If the reason no longer applies, UNSET the DATABASE value so PRD follows SYSTEM again.
+Takeaway: Before changing a parameter, look at every layer that already sets it.
+
+Verified commands (Configuration Layers (ini Files), ALTER SYSTEM ALTER CONFIGURATION & Restart Parameters):
+- Command: SELECT FILE_NAME, LAYER_NAME, HOST, TENANT_NAME, SECTION, KEY, VALUE FROM M_INIFILE_CONTENTS WHERE KEY = 'statement_memory_limit';
+  What it does: Shows a parameter's value across all layers (DEFAULT, SYSTEM, HOST, DATABASE) to spot overrides.
+  When to use: Checking effective configuration or debugging why a SYSTEM-layer change seemed ignored.
+  Runs in: sql; environment: both; risk: ro
+- Command: ALTER SYSTEM ALTER CONFIGURATION ('global.ini', 'SYSTEM') SET ('memorymanager', 'statement_memory_limit') = '64' WITH RECONFIGURE;
+  What it does: Sets statement_memory_limit to 64 GB at the SYSTEM layer and activates it dynamically.
+  When to use: Applying an online configuration change cleanly via SQL.
+  Runs in: sql; environment: onprem; risk: cfg
+- Command: ALTER SYSTEM ALTER CONFIGURATION ('global.ini', 'DATABASE', 'PRD') SET ('memorymanager', 'allocation_limit') = '256000' WITH RECONFIGURE;
+  What it does: Sets a tenant-specific memory allocation_limit override at the DATABASE layer for tenant PRD (executed from SYSTEMDB).
+  When to use: Capping a specific tenant's RAM on a shared MDC host.
+  Runs in: sql; environment: onprem; risk: cfg
+- Command: ALTER SYSTEM ALTER CONFIGURATION ('global.ini', 'SYSTEM') UNSET ('memorymanager', 'statement_memory_limit') WITH RECONFIGURE;
+  What it does: Cleanly removes a custom override so HANA falls back to the lower/DEFAULT layer.
+  When to use: Rolling back a custom parameter change cleanly.
+  Runs in: sql; environment: onprem; risk: cfg
+- Command: SELECT TOP 20 TIME, FILE_NAME, LAYER_NAME, SECTION, KEY, VALUE, PREV_VALUE, USER_NAME FROM M_INIFILE_CONTENT_HISTORY ORDER BY TIME DESC;
+  What it does: Audit trail of recent .ini parameter modifications including previous value and who changed it.
+  When to use: Checking 'what changed recently?' during a post-change performance regression or incident.
+  Runs in: sql; environment: both; risk: ro
+
+Verified numbers and defaults (Configuration Layers (ini Files), ALTER SYSTEM ALTER CONFIGURATION & Restart Parameters):
+- Configuration layer precedence (lowest -> highest): DEFAULT < SYSTEM < HOST < DATABASE
+- View showing parameter change history: M_INIFILE_CONTENT_HISTORY
+- HANA Cloud ini configuration rule: Allowlist only (no OS file access; managed parameters locked by SAP)
+
+What goes wrong in production (Configuration Layers (ini Files), ALTER SYSTEM ALTER CONFIGURATION & Restart Parameters):
+- Symptom: Admin updated a parameter at the SYSTEM layer with WITH RECONFIGURE, yet tenant PRD still behaves under the old value.
+  Likely cause: A higher-precedence DATABASE-layer (or HOST-layer) override exists for tenant PRD, masking the SYSTEM-layer change
+  Likely cause: The parameter requires a service restart (offline parameter)
+  First check: Query M_INIFILE_CONTENTS for that KEY across ALL layers and check RESTART_REQUIRED in M_CONFIGURATION_PARAMETER_VALUES.
+  Fix: Update or UNSET the overriding DATABASE/HOST layer entry, or schedule a controlled restart if RESTART_REQUIRED = TRUE.
+- Symptom: Admin edited global.ini directly using 'vi' on host 1 of a Scale-Out system and introduced a typo.
+  Likely cause: Manual OS file editing bypasses HANA validation, skips audit history, and fails to propagate cleanly across services/hosts
+  First check: Check M_INIFILE_CONTENTS and trace files for ini parse warnings.
+  Fix: Revert the manual edit carefully and always perform configuration changes via SQL ALTER SYSTEM ALTER CONFIGURATION or SAP HANA Cockpit.
+- Symptom: Attempt to alter a low-level global.ini parameter in SAP HANA Cloud fails with 'not allowed / parameter restricted'.
+  Likely cause: SAP HANA Cloud restricts parameter changes to a curated allowlist to protect managed-service stability
+  First check: Check SAP HANA Cloud documentation / Cockpit configuration view for allowed parameters.
+  Fix: Use supported HANA Cloud allowlist parameters or Workload Classes / Central settings instead of on-prem ini hacks.
+
+Do not (Configuration Layers (ini Files), ALTER SYSTEM ALTER CONFIGURATION & Restart Parameters):
+- Do not edit .ini files directly with vi/nano on a running HANA system; use ALTER SYSTEM ALTER CONFIGURATION or Cockpit.
+- Do not forget WITH RECONFIGURE when you intend an online parameter change to take effect immediately.
+- Do not copy an entire custom global.ini blindly from an old HANA 1.0/SPS 03 system onto a newer HANA 2.0 revision without auditing obsolete overrides against defaults.
+
+Weak answer vs strong answer (Configuration Layers (ini Files), ALTER SYSTEM ALTER CONFIGURATION & Restart Parameters):
+- Question: In what order do configuration layers apply?
+  Weak answer: SYSTEM is highest, because it is the central configuration for the whole installation, so it overrides HOST and DATABASE.
+  Strong answer: DEFAULT, then SYSTEM, then HOST, then DATABASE. The most specific layer that sets a value wins, so a tenant's DATABASE value overrides SYSTEM.
+  Why the strong one wins: This trips up many candidates.
+- Question: Why not edit global.ini with vi?
+  Weak answer: Because vi is not installed on HANA hosts by default, and nano is easier to use. Editing the file directly is fine as long as you restart HANA afterwards so it reads the new value.
+  Strong answer: SQL or Cockpit changes are validated, written to the right layer, applied to all hosts, recorded in the change history and can be applied online. Hand edits can introduce typos and inconsistent hosts, and are not recorded.
+  Why the strong one wins: Validation, consistency and audit.
+- Question: How do you undo a tenant-specific override?
+  Weak answer: Set it to the same value as the SYSTEM layer, so both layers match.
+  Strong answer: UNSET it at the DATABASE layer, so the tenant inherits from SYSTEM again and follows future SYSTEM changes.
+  Why the strong one wins: UNSET keeps the configuration clean.
+
+Official references (Configuration Layers (ini Files), ALTER SYSTEM ALTER CONFIGURATION & Restart Parameters):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s6_lifecycle: Lifecycle Management (hdblcm, Revisions/SPS, Hosts/Tenants, Rename) & Data Movement (IMPORT/EXPORT, SDA/SDI)
+========================================================================
+
+Why interviewers ask about Lifecycle Management (hdblcm, Revisions/SPS, Hosts/Tenants, Rename) & Data Movement (IMPORT/EXPORT, SDA/SDI):
+Patching, host expansion, system renames, and moving data safely across systems are core senior DBA ownership areas. Interviewers test your hdblcm discipline, near-zero-downtime HSR patching strategy, and when to choose IMPORT/EXPORT vs SDA vs SDI.
+
+Key points (Lifecycle Management (hdblcm, Revisions/SPS, Hosts/Tenants, Rename) & Data Movement (IMPORT/EXPORT, SDA/SDI)):
+- hdblcm does installs, updates, host changes, renames and components. Never patch by copying files.
+- Test every target revision through sandbox, DEV and QAS before PRD, with a backup and a rollback plan.
+- Near-zero downtime update with HSR: update the secondary first, take over, then update the old primary.
+- EXPORT and IMPORT move single tables or schemas; they do not replace backups.
+- SDA queries remote data live through virtual tables; SDI replicates or loads it with transformations.
+
+Core concepts (Lifecycle Management (hdblcm, Revisions/SPS, Hosts/Tenants, Rename) & Data Movement (IMPORT/EXPORT, SDA/SDI)):
+- SAP HANA Database Lifecycle Manager (hdblcm / hdblcmgui) is the single authoritative on-prem tool for installations, updates/patching, adding or removing hosts in Scale-Out, renaming a HANA system (changing SID, instance number, or hostname), installing components (AFL, EML, client), and uninstalling. Never patch or rename an on-prem HANA system by manually copying binaries.
+- Revision & SPS Strategy: SAP HANA 2.0 releases major Support Package Stacks (SPS, e.g., SPS 05, SPS 06, SPS 07, SPS 08) and regular Revision updates within an SPS (e.g., 2.00.079.00) containing bug fixes and security patches. Senior patching discipline: always read the release/revision SAP Notes first, rehearse the exact target revision on Sandbox -> DEV -> QAS before PRD, take a fresh Complete Data Backup + backup of .ini files and encryption root keys, enable Pacemaker Maintenance Mode if clustered, and leverage HSR Near-Zero Downtime Upgrade (NZDU) by patching the Secondary first, taking over to the patched Secondary, then patching the old Primary.
+- Adding/Removing Hosts & Tenants: Hosts are added/removed via hdblcm (remembering to run Table Redistribution after adding a worker and evacuate partitions BEFORE removing a worker). Tenants are created, stopped, dropped, or renamed via SQL in SYSTEMDB (CREATE DATABASE / DROP DATABASE / RENAME DATABASE).
+- Data Movement & Virtualization: EXPORT / IMPORT (SQL commands writing BINARY or CSV format with optional THREADS parallelism) moves individual tables, schemas, or views cleanly between HANA systems (ideal for single-table recovery or small migrations, not a replacement for full database backups). Smart Data Access (SDA) creates Virtual Tables inside HANA that query remote databases live via ODBC/JDBC adapters (and through Cloud Connector from HANA Cloud) without copying data physically. Smart Data Integration (SDI) adds real-time data replication, batch loading, and ETL transformations via a Data Provisioning Server (dpserver) and external DP Agent.
+
+How it works (Lifecycle Management (hdblcm, Revisions/SPS, Hosts/Tenants, Rename) & Data Movement (IMPORT/EXPORT, SDA/SDI)):
+- Near-Zero Downtime Upgrade (NZDU) with HSR: (1) Put Pacemaker in Maintenance Mode; (2) Take fresh complete backup + ini backup; (3) Patch Secondary host first via hdblcm (Secondary stays on higher revision while receiving logs from lower-revision Primary - supported within SAP upgrade rules); (4) Confirm ACTIVE sync -> stop Primary -> run takeover on patched Secondary -> switch VIP; (5) Patch old Primary via hdblcm -> re-register as Secondary -> exit Maintenance Mode.
+- Single-table or schema movement: EXPORT "SCHEMA"."TABLE" AS BINARY INTO '/hana/backup/exp' WITH REPLACE THREADS 4; -> copy export folder -> IMPORT "SCHEMA"."TABLE" AS BINARY FROM '/hana/backup/exp' WITH REPLACE THREADS 4.
+- Data federation vs replication: use SDA when you need live federated virtual queries against remote sources without duplicating storage; use SDI when you need continuous real-time replication or scheduled ETL ingestion with transformations.
+
+Deep dive: Near-zero downtime update, step by step [topic s6_lifecycle]
+In one line: A newer secondary can receive from an older primary, not the other way. So update the secondary first.
+Before step 1: complete backups, a copy of custom .ini files and root keys, cluster maintenance mode, and the tested target revision. The only user outage is the takeover in step 2.
+  Step | Site A | Site B | Users on
+  0. Start | Primary, old rev | Secondary, old rev | A
+  1. Update B | Primary, old rev | Secondary, new rev | A
+  2. Takeover to B | Stopped | Primary, new rev | B (short outage)
+  3. Update A, register as secondary | Secondary, new rev | Primary, new rev | B
+  4. Optional failback | Primary, new rev | Secondary, new rev | A
+Self-check question: Why can't you update the primary first and keep replicating to an older secondary?
+Self-check answer: Replication from a newer primary to an older secondary is not supported. The secondary may not understand the newer log format.
+
+Deep dive: Revisions and support packages [topic s6_lifecycle]
+In one line: An SPS is a feature release; revisions inside it carry fixes. Pick the target from SAP's release notes, not the newest number.
+Revision numbers in HANA 2.0 encode the SPS: for example, revisions in the 70s belong to SPS07. SAP marks some revisions for long-term maintenance; many teams standardise on those. Plan updates far enough ahead that a skipped rehearsal never feels necessary.
+Self-check question: A new revision came out yesterday. Do you put it into PRD next weekend?
+Self-check answer: Not without testing. Read its SAP Note, check known issues, run it through sandbox, DEV and QAS with real workloads and compare key statement timings first.
+
+Deep dive: Moving data: which tool when [topic s6_lifecycle]
+In one line: Copy a table: EXPORT/IMPORT. Query remote data live: SDA. Replicate or transform: SDI.
+  Tool | Does | Watch out
+  EXPORT / IMPORT AS BINARY | Copies tables or schemas between HANA systems | Not a backup; needs file system space
+  SDA (virtual tables) | Live queries on remote sources | Filters must push down to the remote side
+  SDI | Real-time replication and ETL with transformations | Agent and adapters to operate
+  Backup and restore | Whole databases | Not for single tables
+Self-check question: Finance wants to query a remote database's table live from HANA, without copying data. Which tool?
+Self-check answer: Smart Data Access: a remote source plus a virtual table. Watch filter push-down, or HANA may pull the whole remote table.
+
+Worked example: Plan a revision update across the landscape [topic s6_lifecycle]
+Situation: PRD, QAS and DEV run the same old revision. Security asks for a newer one within six weeks. PRD has a SYNC secondary.
+Step 1: Week 1: pick the target from SAP Notes (known issues, maintenance status). Update the sandbox and run the Mini Checks.
+Step 2: Week 2: update DEV. Capture plan baselines of the top 50 statements in QAS before its update.
+Step 3: Week 3: update QAS. Run regression tests and compare statement timings with the baseline. Fix or pin any regressions.
+Step 4: Week 5: PRD with near-zero downtime: backups, maintenance mode, update secondary, takeover, update old primary, register, end maintenance mode.
+Step 5: Week 6: buffer for issues. Review and record what to change next time.
+  Week | System | Gate to continue
+  1 | Sandbox | Installs cleanly, Mini Checks clean
+  2 | DEV | Developers report no issues
+  3 | QAS | Regression tests pass, no slow statements
+  5 | PRD | Short takeover outage only
+Takeaway: Each system is a gate. Nothing reaches PRD that has not run on QAS with real tests.
+
+Verified commands (Lifecycle Management (hdblcm, Revisions/SPS, Hosts/Tenants, Rename) & Data Movement (IMPORT/EXPORT, SDA/SDI)):
+- Command: /hana/shared/PRD/hdblcm/hdblcm --action=update
+  What it does: Launches the SAP HANA Lifecycle Manager to update/patch an on-prem HANA system (supports --batch and configfile for repeatable automation).
+  When to use: Upgrading HANA revisions/SPS during a planned change window.
+  Runs in: os; environment: onprem; risk: destructive
+- Command: /hana/shared/PRD/hdblcm/hdblcm --action=rename_system
+  What it does: Performs a supported on-prem SAP HANA system rename (changing SID, instance number, or hostnames cleanly).
+  When to use: Renaming a cloned/copied HANA system after VM or hardware cloning.
+  Runs in: os; environment: onprem; risk: destructive
+- Command: EXPORT "PRICING"."RATE_MASTER" AS BINARY INTO '/hana/backup/exp' WITH REPLACE THREADS 4;
+  What it does: Exports a specific table in fast binary format using 4 parallel threads.
+  When to use: Moving a single table between tenants (e.g., after isolated-tenant PITR) or small schema transfers.
+  Runs in: sql; environment: onprem; risk: cfg
+- Command: IMPORT "PRICING"."RATE_MASTER" AS BINARY FROM '/hana/backup/exp' WITH REPLACE THREADS 4;
+  What it does: Imports a previously exported binary table back into the target tenant.
+  When to use: Restoring a single exported table or loading a small schema migration.
+  Runs in: sql; environment: onprem; risk: destructive
+- Command: SELECT REMOTE_SOURCE_NAME, ADAPTER_NAME, CONNECTION_INFO FROM REMOTE_SOURCES;
+  What it does: Lists configured Smart Data Access (SDA) and Smart Data Integration (SDI) remote sources.
+  When to use: Auditing federated data connections or isolating a refreshed QAS tenant.
+  Runs in: sql; environment: both; risk: ro
+
+Verified numbers and defaults (Lifecycle Management (hdblcm, Revisions/SPS, Hosts/Tenants, Rename) & Data Movement (IMPORT/EXPORT, SDA/SDI)):
+- Supported direction during HSR Near-Zero Downtime Upgrade: Upgrade Secondary FIRST (newer revision Secondary can replicate from older Primary; the reverse is NOT supported)
+- EXPORT format recommendation for HANA-to-HANA transfers: AS BINARY (preserves exact HANA data types and metadata, faster than CSV)
+- HANA Cloud patching difference: SAP applies upgrades automatically in maintenance windows you influence (no hdblcm)
+
+What goes wrong in production (Lifecycle Management (hdblcm, Revisions/SPS, Hosts/Tenants, Rename) & Data Movement (IMPORT/EXPORT, SDA/SDI)):
+- Symptom: Admin attempts to remove a Scale-Out Worker host via hdblcm --action=remove_hosts and it fails or risks data loss.
+  Likely cause: Table partitions are still residing on that worker host
+  First check: Query M_CS_TABLES WHERE HOST = '<target_worker>' to confirm whether any partitions remain.
+  Fix: Evacuate/redistribute all table partitions off the worker host onto remaining workers first, verify zero tables remain on it, then remove the host via hdblcm.
+- Symptom: After upgrading PRD directly from SPS 05 to SPS 07 without testing in QAS, a critical finance query slows down 20x.
+  Likely cause: Optimizer/execution-plan change or deprecated parameter behavior in the newer SPS went untested before production cutover
+  First check: Capture the regressed SQL in M_EXPENSIVE_STATEMENTS / M_SQL_PLAN_CACHE and check SAP Notes for the new revision.
+  Fix: Never skip non-prod rehearsal; stabilize via SQL plan stability (Abstract SQL Plans) or query hints/tuning while engaging SAP Support.
+- Symptom: Live federated query over an SDA Virtual Table takes 4 minutes and spikes HANA memory.
+  Likely cause: Predicate pushdown failed (e.g., complex HANA-specific function prevented filtering on the remote database), causing HANA to pull millions of raw rows over the network
+  First check: Inspect the query plan (EXPLAIN PLAN / PlanViz) to check whether WHERE filters pushed down to the remote source, and verify remote data statistics exist.
+  Fix: Create data statistics on the virtual table (CREATE STATISTICS), simplify filter expressions so predicates push down, or switch to SDI replication if high-frequency local joins are needed.
+
+Do not (Lifecycle Management (hdblcm, Revisions/SPS, Hosts/Tenants, Rename) & Data Movement (IMPORT/EXPORT, SDA/SDI)):
+- Do not treat SQL EXPORT/IMPORT as a full database backup strategy; it does not provide transactional database-wide PITR.
+- Do not upgrade a production HANA revision before rehearsing the exact revision in DEV and QAS and backing up data, .ini files, and root keys.
+- Do not remove a Scale-Out Worker host before evacuating all table partitions from it.
+
+Weak answer vs strong answer (Lifecycle Management (hdblcm, Revisions/SPS, Hosts/Tenants, Rename) & Data Movement (IMPORT/EXPORT, SDA/SDI)):
+- Question: How do you patch a HANA system with HSR and minimal downtime?
+  Weak answer: Stop both sites, update both with hdblcm at the same time so the revisions always match, and start them again. Replication resumes as soon as both are up.
+  Strong answer: Back up, enter cluster maintenance mode, update the secondary first, take over to it, update the old primary, register it as secondary, then end maintenance mode. Only the takeover is a user outage.
+  Why the strong one wins: Order matters because replication only works from older to newer.
+- Question: Is EXPORT a replacement for backups?
+  Weak answer: Yes. Exporting all schemas as binary every night gives you everything you need to restore the database to any day.
+  Strong answer: No. It copies tables or schemas, without log backups or point-in-time recovery. It is good for moving or rescuing single objects; recovery needs data and log backups.
+  Why the strong one wins: Using the right tool for the job.
+- Question: A query on an SDA virtual table is very slow and HANA memory spikes. Why?
+  Weak answer: Because SDA always copies the whole remote table into HANA memory before it runs any query on it, so big remote tables are always slow and memory-hungry.
+  Strong answer: Probably the filter or aggregation was not pushed down, so HANA fetched far too many rows. I check the plan for what was sent to the remote source and fix the query or the adapter settings.
+  Why the strong one wins: Push-down is the key concept of federation.
+
+Official references (Lifecycle Management (hdblcm, Revisions/SPS, Hosts/Tenants, Rename) & Data Movement (IMPORT/EXPORT, SDA/SDI)):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+

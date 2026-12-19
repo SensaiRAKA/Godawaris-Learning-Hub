@@ -1,0 +1,615 @@
+SAP HANA DBA P1 INCIDENT ROLE-PLAY SCENARIOS - stages 5-8
+Source: Godawari's HANA Mastery Studio, https://sensairaka.github.io/Godawaris-Learning-Hub/
+Use these to run incident role-plays. Command outputs below are illustrative teaching output written for the scenario, not captured from a real system. Reveal an output only when the candidate asks for that check.
+
+THE 6-STEP INCIDENT SPINE (grade every incident answer against this order):
+- 1. TRIAGE: Scope business impact, affected tenants/users, and urgency before touching anything.
+- 2. PRESERVE: Capture volatile evidence (alerts, M_ views, traces, runtime dumps); do not destroy state via blind restarts.
+- 3. DIAGNOSE: Run cheapest read-only checks first to separate database, storage, OS, and application causes.
+- 4. FIX: Apply the least destructive effective action, honoring change control and keeping a rollback path.
+- 5. VERIFY: Confirm both database metrics and the business/application symptom have recovered.
+- 6. PREVENT: Document root cause, update alerting/runbooks, notify stakeholders, and open an SAP Support case with full diagnostics if needed.
+
+========================================================================
+INCIDENT inc_s5_1: Datacenter A Power Loss - HSR Takeover, Client VIP Switch & RPO Call (stage 5, High Availability & Disaster Recovery)
+========================================================================
+Opening scenario: At 10:40 AM, Datacenter A suffers a complete utility and UPS power failure. PRD Primary (hana01, Site A) is dark. Secondary (hana02, Site B) runs HSR in SYNC + logreplay mode. ERP is down and the CIO joins the bridge asking to restore service and confirm data loss.
+
+Evidence checks the candidate can ask for:
+- Check: Confirm Site A host hana01 is genuinely powered off / fenced via infra out-of-band check (KEY CHECK)
+  Command: ipmitool -H hana01-ilo chassis power status
+  Illustrative output:
+    Chassis Power is OFF (DC-A racks confirmed de-energized; STONITH/power fence verified - zero split-brain risk).
+- Check: Check HSR role, mode, and sync state on Site B (hana02) as <sid>adm (KEY CHECK)
+  Command: hdbnsutil -sr_state
+  Illustrative output:
+    mode: sync
+    operation mode: logreplay
+    site id: 2
+    site name: SITE_B
+    is source system: false
+    is consumer system: true
+    last sync state prior to primary loss: ACTIVE (SYNC, RPO=0)
+- Check: Verify Secondary services on hana02 before takeover (KEY CHECK)
+  Command: sapcontrol -nr 00 -function GetProcessList
+  Illustrative output:
+    hdbdaemon        GREEN
+    hdbnameserver    GREEN
+    hdbindexserver   GREEN (replaying logs up to last synced position)
+    hdbcompileserver GREEN
+- Check: Check client Virtual IP / DNS resolution from ERP app server (KEY CHECK)
+  Command: nslookup hana-prd-vip.corp.local && ping -c 2 hana-prd-vip.corp.local
+  Illustrative output:
+    hana-prd-vip.corp.local -> 10.20.1.50 (Site A subnet - unreachable)
+    Note: After takeover, VIP/DNS must be switched to Site B (10.20.2.50) for ERP to reconnect.
+
+Possible actions and what happens:
+- Action: Wait for Datacenter A utility power to return instead of running takeover -> WORSENED
+  Effect: Leaving a healthy SYNC logreplay standby idle while ERP stays down for hours violates RTO and defeats the entire purpose of HSR.
+- Action: Start restoring last night's complete backup onto a third server -> WORSENED
+  Effect: Multi-hour backup restore wastes critical time and risks losing recent unbacked-up logs when an up-to-the-second SYNC replica is ready on hana02.
+- Action: Run hdbnsutil -sr_takeover on hana02, verify M_SERVICES GREEN, switch VIP/DNS to Site B, and inform CIO that RPO=0 and DR is degraded until Site A is re-registered -> RESOLVED
+  Effect: Takeover completed in 75 seconds with ZERO committed data loss. VIP/DNS switch reconnected all ERP app servers cleanly.
+
+Root cause: Datacenter A power outage took Primary hana01 offline; SYNC logreplay HSR enabled an RPO=0 takeover to Site B once Site A power-off was verified and VIP/DNS switched
+  Wrong answers candidates give: A license expiration locked out hana01; Site B ran in ASYNC mode and lost 15 minutes of data; Scale-Out Standby host failed to mount /hana/data
+Best prevention: Keep HANA stopped on Site A when power returns, re-register Site A cleanly via hdbnsutil -sr_register as the new Secondary, wait for ACTIVE sync, and rehearse quarterly takeover/failback + VIP switch drills
+  Wrong answers candidates give: Switch metro HSR from SYNC to ASYNC; Let Site A auto-boot as Primary as soon as power returns
+Best stakeholder communication: Brief CIO and ERP leads: PRD is live on Site B, zero committed transactions were lost (SYNC mode), and PRD is temporarily running without HA/DR until Site A is re-registered and resynced
+  Wrong answers candidates give: Close the bridge without mentioning that HA/DR is currently unprotected; Tell the CIO we lost up to 15 minutes of logs
+Ideal sequence:
+  1. Confirm Site A (hana01) is genuinely powered off / fenced before takeover to prevent split-brain
+  2. Verify hana02 HSR state (SYNC + logreplay + ACTIVE prior to loss) via hdbnsutil -sr_state and sapcontrol
+  3. Run hdbnsutil -sr_takeover on hana02 and verify all services/tenants open GREEN
+  4. Switch client Virtual IP (VIP) / DNS to Site B and confirm live ERP logins
+  5. Answer the CIO accurately: ZERO committed data lost (RPO = 0 from SYNC)
+  6. Warn stakeholders PRD is running without HA/DR until Site A returns (kept stopped first) and is re-registered via hdbnsutil -sr_register
+Model interview narrative: First, I triaged the datacenter outage and verified with infrastructure that Site A was genuinely powered off so we had zero risk of split-brain. On Site B, I checked hdbnsutil -sr_state and sapcontrol GetProcessList to confirm hana02 was healthy in SYNC logreplay mode. Because it was SYNC mode, I could immediately reassure the CIO that RPO was zero - every committed transaction was persisted on Site B before acknowledgment. I executed hdbnsutil -sr_takeover on hana02, verified M_SERVICES opened GREEN, and coordinated the Virtual IP and DNS cutover so ERP application servers reconnected cleanly. After confirming live ERP postings, I posted a clear status update noting both zero data loss and the critical operational caveat that PRD now runs without DR until Datacenter A recovers and we keep Site A stopped while explicitly re-registering it as the new Secondary.
+
+========================================================================
+INCIDENT inc_s5_2: Network Partition Between Sites & Pacemaker Refuses Automatic Failover (stage 5, High Availability & Disaster Recovery)
+========================================================================
+Opening scenario: At 6:30 PM, a core fiber link between Site A (hana01, Primary) and Site B (hana02, Secondary) drops. Monitoring on Site B alarms that Primary is unreachable and Pacemaker did NOT fail over automatically. An on-call engineer proposes running manual 'hdbnsutil -sr_takeover' on Site B right now.
+
+Evidence checks the candidate can ask for:
+- Check: Inspect Pacemaker cluster status from Site B (KEY CHECK)
+  Command: crm_mon -rfn1
+  Illustrative output:
+    Node hana01: UNCLEAN (offline from Site B view - Corosync link lost)
+    Node hana02: online (Slave / Secondary)
+    Note: STONITH fence of hana01 NOT confirmed; Site B lost cluster quorum.
+- Check: Check SAPHanaSR sync attributes on Site B (KEY CHECK)
+  Command: SAPHanaSR-showAttr
+  Illustrative output:
+    Host   | roles        | sync_state | lpa
+    hana01 | 4:P:master1  | PRIM       | 1734613180
+    hana02 | 4:S:master1  | SFAIL      | 30
+- Check: Check ERP application connectivity and out-of-band console on Site A (hana01) (KEY CHECK)
+  Command: ssh erp-app01 'hdbsql -n hana-prd-vip:30015 -u MON_RO "SELECT DATABASE_NAME, ACTIVE_STATUS FROM M_DATABASES"'
+  Illustrative output:
+    DATABASE_NAME | ACTIVE_STATUS
+    PRD           | YES
+    (Site A hana01 is 100% ALIVE, holding VIP, and actively processing 320 ERP orders/min! Only the inter-site HSR/cluster fiber link dropped.)
+
+Possible actions and what happens:
+- Action: Run manual hdbnsutil -sr_takeover on Site B right now -> WORSENED
+  Effect: CATASTROPHIC SPLIT-BRAIN! Site A was still alive serving ERP while Site B promoted to a second active Primary, creating two divergent production databases.
+- Action: Disable STONITH fencing in Pacemaker so Site B takes over automatically -> WORSENED
+  Effect: Disabling STONITH broke the cluster's split-brain safeguard and promoted Site B while Site A remained live.
+- Action: Block manual takeover immediately, confirm Site A serves ERP smoothly (check Primary /hana/log retention), and escalate the inter-site fiber link so HSR resyncs cleanly -> RESOLVED
+  Effect: Avoided split-brain completely. Site A continued serving ERP with zero downtime; network team restored the fiber link in 18 minutes and HSR resynced back to ACTIVE / SOK automatically.
+
+Root cause: An inter-site network partition severed communication between Site A and Site B while Primary Site A stayed healthy serving ERP; Pacemaker correctly refused auto-failover to prevent split-brain
+  Wrong answers candidates give: Someone ran HDB stop on Site A; Site B's license expired; Primary hana01 crashed from an OOM error
+Best prevention: Use redundant independent Corosync/HSR network rings plus an independent majority-maker/quorum tie-breaker, and enforce a strict runbook rule: never run manual takeover without verifying Primary is dead/fenced
+  Wrong answers candidates give: Turn off STONITH fencing so failover happens faster; Grant manual takeover automation to monitoring alerts
+Best stakeholder communication: Inform stakeholders that ERP on Primary Site A has zero outage, Pacemaker safely prevented split-brain during a fiber cut, and HSR sync will resume once network restores the link (monitoring Primary /hana/log meanwhile)
+  Wrong answers candidates give: Tell the network team the fiber cut does not matter; Announce a full datacenter failover is underway
+Ideal sequence:
+  1. Stop the proposed manual hdbnsutil -sr_takeover immediately - never take over blindly on an unreachable-primary alert
+  2. Inspect Pacemaker crm_mon and SAPHanaSR-showAttr to see why the cluster held back (no quorum / no STONITH fence / SFAIL)
+  3. Verify ERP connectivity and Site A out-of-band health: prove Primary hana01 is 100% alive serving production traffic
+  4. Recognize Pacemaker did its exact job by refusing automatic failover and preventing split-brain
+  5. Monitor Primary /hana/log (and a non-zero logshipping_max_retention_size) while network team restores the inter-site fiber link
+  6. Verify HSR returns to ACTIVE / SOK once link heals and add redundant Corosync/HSR network paths
+Model interview narrative: First, I immediately halted the engineer's plan to run manual hdbnsutil -sr_takeover on Site B, because promoting a secondary during a network partition without confirming Primary is dead causes catastrophic split-brain. I preserved evidence by checking crm_mon and SAPHanaSR-showAttr on Site B - showing unconfirmed fencing, lost quorum, and SFAIL - and then verified Primary Site A out-of-band via the ERP app server. That proved hana01 was completely alive, holding the VIP, and processing 320 orders per minute; only the inter-site fiber link had dropped. Pacemaker's refusal to fail over automatically actually saved us from split-brain data corruption. While escalating the fiber cut to networking, I watched Primary's /hana/log and verified logshipping_max_retention_size was non-zero so retained log could never freeze Primary writes. Once the fiber healed, HSR resynced cleanly to ACTIVE and SOK, and I recommended redundant inter-site network paths plus strict manual-takeover verification rules.
+
+========================================================================
+INCIDENT inc_s5_3: HSR Secondary Offline 5 Hours & Primary /hana/log Hits 89% Despite Green Log Backups (stage 5, High Availability & Disaster Recovery)
+========================================================================
+Opening scenario: DR Secondary (hana02, Site B) has been powered off for 5 hours for motherboard replacement. Suddenly Primary (hana01, Site A) alarms: '/hana/log is 89% full and climbing!' Yet M_BACKUP_CATALOG shows every automatic log backup is succeeding.
+
+Evidence checks the candidate can ask for:
+- Check: Check redo log segment states on Primary in M_LOG_SEGMENTS (KEY CHECK)
+  Command: SELECT STATE, COUNT(*) AS CNT, ROUND(SUM(TOTAL_SIZE)/1024/1024/1024,1) AS GB FROM M_LOG_SEGMENTS GROUP BY STATE;
+  Illustrative output:
+    STATE        | CNT | GB
+    RetainedFree | 86  | 86.0  (backed up, not needed for restart, kept for the secondary)
+    Writing      | 1   | 1.0
+    Free         | 0   | 0.0
+- Check: Verify recent log backups and savepoints on Primary (KEY CHECK)
+  Command: SELECT TOP 3 ENTRY_TYPE_NAME, STATE_NAME, SYS_END_TIME FROM M_BACKUP_CATALOG ORDER BY SYS_START_TIME DESC;
+  Illustrative output:
+    ENTRY_TYPE_NAME | STATE_NAME | SYS_END_TIME
+    log backup      | successful | 2026-12-19 19:02:11
+    log backup      | successful | 2026-12-19 18:55:04
+    (M_SAVEPOINTS: latest savepoint completed 2 minutes ago in 0.4s.)
+- Check: Check HSR status and log retention parameters in M_INIFILE_CONTENTS (KEY CHECK)
+  Command: SELECT FILE_NAME, LAYER_NAME, KEY, VALUE FROM M_INIFILE_CONTENTS WHERE SECTION='system_replication' AND KEY LIKE '%retention%';
+  Illustrative output:
+    FILE_NAME  | LAYER_NAME | KEY                        | VALUE
+    global.ini | SYSTEM     | enable_log_retention       | force
+    global.ini | SYSTEM     | logshipping_max_retention_size     | 0 (retained log never reused)
+    (M_SERVICE_REPLICATION: hana02 DISCONNECTED for 5h 12m)
+
+Possible actions and what happens:
+- Action: Switch Primary PRD to log_mode = overwrite -> WORSENED
+  Effect: Destroyed Point-in-Time Recovery on live production when log backups were not even the problem.
+- Action: Delete older RetainedFree files in /hana/log manually via Linux rm -> WORSENED
+  Effect: Deleting redo log files from Linux corrupted Primary persistence and crashed PRD.
+- Action: Set logshipping_max_retention_size to a non-zero cap below free log space and enable_log_retention back to 'auto' online (WITH RECONFIGURE), then run ALTER SYSTEM RECLAIM LOG -> RESOLVED
+  Effect: Primary released the 86 RetainedFree segments for reuse; ALTER SYSTEM RECLAIM LOG drained /hana/log from 89% to 8% with zero impact to PRD writes or PITR backups. hana02 will need a full data shipping when it returns.
+
+Root cause: enable_log_retention = force with logshipping_max_retention_size = 0, so Primary never reused 86 already-backed-up segments kept for the offline Secondary until /hana/log nearly froze writes
+  Wrong answers candidates give: Savepoints stopped running 5 hours ago; Automatic log backups were failing to NFS; Row Store grew into /hana/log
+Best prevention: Keep enable_log_retention = auto with a non-zero logshipping_max_retention_size smaller than the log file system, so Primary reuses retained HSR log before /hana/log fills
+  Wrong answers candidates give: Disable automatic log backups during secondary maintenance; Keep enable_log_retention = force and double /hana/log every time a secondary goes down
+Best stakeholder communication: Update stakeholders that Primary /hana/log is safely drained to 8%, PITR backups stayed 100% intact, and Secondary hana02 will perform a clean delta/full resync once its motherboard repair finishes
+  Wrong answers candidates give: Tell the hardware team to cancel motherboard replacement immediately; Close the ticket without changing enable_log_retention away from force
+Ideal sequence:
+  1. Triage the urgent risk of Primary /hana/log freezing production writes - Primary availability always beats avoiding a Secondary resync
+  2. Query M_LOG_SEGMENTS: 86 segments are RetainedFree (not Truncated), proving log backups are NOT the blocker
+  3. Confirm M_BACKUP_CATALOG and M_SAVEPOINTS are both completely healthy
+  4. Inspect M_INIFILE_CONTENTS [system_replication]: discover enable_log_retention = force with logshipping_max_retention_size = 0 holding logs for disconnected hana02
+  5. Refuse log_mode=overwrite and rm on /hana/log; set a non-zero logshipping_max_retention_size and enable_log_retention = auto online with WITH RECONFIGURE, then run ALTER SYSTEM RECLAIM LOG
+  6. Verify /hana/log drains safely and keep a non-zero retention cap going forward
+Model interview narrative: First, I triaged the alert with a clear priority: Primary production availability always comes before avoiding a DR secondary resync. I ran cheap read-only checks on Primary: M_BACKUP_CATALOG showed automatic log backups succeeding and M_SAVEPOINTS completed normally, yet M_LOG_SEGMENTS showed 86 segments in RetainedFree state rather than Free. Checking M_INIFILE_CONTENTS under [system_replication] exposed the culprit immediately: enable_log_retention was 'force' and logshipping_max_retention_size was 0, so HANA kept 86 GB of redo segments for the powered-off secondary hana02 and would never reuse them. I refused dangerous shortcuts like log_mode=overwrite or deleting /hana/log files. Instead, under emergency change control, I set logshipping_max_retention_size to a non-zero cap and enable_log_retention back to 'auto' online via ALTER SYSTEM ALTER CONFIGURATION ... WITH RECONFIGURE and ran ALTER SYSTEM RECLAIM LOG. /hana/log drained cleanly from 89 percent to 8 percent with zero write disruption and unbroken PITR backups, and I updated stakeholders that hana02 will need a full data shipping once repaired.
+
+========================================================================
+INCIDENT inc_s6_1: Repeated Lockout of Technical User SAPHANADB Every 3 Minutes (stage 6, Security, Configuration & Lifecycle)
+========================================================================
+Opening scenario: At 9:15 AM right after a quarterly password rotation, ERP work processes lose connection to tenant PRD because user SAPHANADB keeps locking out every 3 minutes. A colleague has already unlocked SAPHANADB three times.
+
+Evidence checks the candidate can ask for:
+- Check: Inspect SAPHANADB lockout status in USERS (KEY CHECK)
+  Command: SELECT u.USER_NAME, u.USER_DEACTIVATED, u.LAST_INVALID_CONNECT_ATTEMPT, i.INVALID_CONNECT_ATTEMPTS FROM USERS u LEFT JOIN INVALID_CONNECT_ATTEMPTS i ON u.USER_NAME=i.USER_NAME WHERE u.USER_NAME='SAPHANADB';
+  Illustrative output:
+    USER_NAME | USER_DEACTIVATED | INVALID_CONNECT_ATTEMPTS | LAST_INVALID_CONNECT_ATTEMPT
+    SAPHANADB | FALSE (LOCKED)   | 6                        | 2026-12-19 09:14:52
+    (password policy maximum_invalid_connect_attempts = 6)
+- Check: Query failed login client IP/host in CS_AUDIT_LOG / indexserver trace (KEY CHECK)
+  Command: SELECT TOP 5 TIMESTAMP, USER_NAME, CLIENT_HOST, CLIENT_IP, APPLICATION_NAME, EVENT_STATUS FROM AUDIT_LOG WHERE USER_NAME='SAPHANADB' AND EVENT_STATUS='UNSUCCESSFUL' ORDER BY TIMESTAMP DESC;
+  Illustrative output:
+    TIMESTAMP           | USER_NAME | CLIENT_HOST   | CLIENT_IP   | APPLICATION_NAME | EVENT_STATUS
+    2026-12-19 09:14:52 | SAPHANADB | erp-app04     | 10.20.4.14  | disp+work        | UNSUCCESSFUL
+    2026-12-19 09:14:40 | SAPHANADB | erp-app04     | 10.20.4.14  | disp+work        | UNSUCCESSFUL
+    (Note: erp-app01, 02, 03 connect cleanly; ONLY erp-app04 is sending the old password.)
+- Check: Check hdbuserstore on offending host erp-app04 (KEY CHECK)
+  Command: ssh erp-app04 'su - prdadm -c "hdbuserstore LIST"'
+  Illustrative output:
+    KEY DEFAULT
+      ENV : hana-prd-vip:30015
+      USER: SAPHANADB
+    (Timestamp of SSFS_HDB.DAT on erp-app04 is 90 days old - missed during morning password rotation!)
+- Check: Check active password policy in M_INIFILE_CONTENTS
+  Command: SELECT KEY, VALUE FROM M_INIFILE_CONTENTS WHERE SECTION='password policy';
+  Illustrative output:
+    KEY                              | VALUE
+    maximum_invalid_connect_attempts | 6
+    password_lock_time               | 1440
+
+Possible actions and what happens:
+- Action: Set maximum_invalid_connect_attempts = 999999 to stop lockouts -> WORSENED
+  Effect: Weakened brute-force security across the entire production database and left erp-app04 failing to connect with an invalid password anyway.
+- Action: Run ALTER USER SAPHANADB RESET CONNECT ATTEMPTS immediately without fixing erp-app04 -> PARTIAL
+  Effect: erp-app04 immediately sent 6 more bad logins within 90 seconds and locked SAPHANADB out all over again.
+- Action: Update the stale DEFAULT hdbuserstore key on erp-app04 FIRST, then run ALTER USER SAPHANADB RESET CONNECT ATTEMPTS and ACTIVATE USER NOW -> RESOLVED
+  Effect: erp-app04 updated to the new password cleanly. After resetting connect attempts, INVALID_CONNECT_ATTEMPTS stayed at 0 and all 4 ERP app servers stayed green.
+
+Root cause: Secondary ERP host erp-app04 was missed during the password rotation, leaving a stale hdbuserstore key that hammered SAPHANADB with 6 failed logins every 3 minutes
+  Wrong answers candidates give: A brute-force internet attacker guessed SAPHANADB's password; Password policy disabled SAPHANADB's schema privileges; SYSTEM user deactivation locked out SAPHANADB
+Best prevention: Maintain an authoritative inventory of every app server and jump host holding hdbuserstore keys, automate coordinated rotation in a change window, and verify DISABLE PASSWORD LIFETIME for technical users
+  Wrong answers candidates give: Disable maximum_invalid_connect_attempts permanently on PRD; Share one plaintext password file across NFS for all app servers
+Best stakeholder communication: Update ERP/Basis leads that stale hdbuserstore on erp-app04 caused the lockouts, confirm it is updated and SAPHANADB is stable with zero failed attempts, and add erp-app04 to the rotation checklist
+  Wrong answers candidates give: Close the incident without auditing whether other batch hosts also missed rotation; Tell the Basis team to keep unlocking SAPHANADB manually every 3 minutes
+Ideal sequence:
+  1. Triage the repeated ERP disconnects and stop blind repeated unlocking
+  2. Query USERS to confirm SAPHANADB is hitting maximum_invalid_connect_attempts = 6
+  3. Inspect AUDIT_LOG / indexserver trace to pinpoint exact offending CLIENT_HOST (erp-app04)
+  4. Check hdbuserstore on erp-app04 to confirm the stale 90-day-old password key
+  5. Refuse weakening password policy; update hdbuserstore on erp-app04 FIRST, then run ALTER USER SAPHANADB RESET CONNECT ATTEMPTS / ACTIVATE USER NOW
+  6. Verify INVALID_CONNECT_ATTEMPTS stays 0 and update the password-rotation host inventory
+Model interview narrative: First, I triaged the intermittent ERP outage and stopped my colleague from repeatedly unlocking SAPHANADB without stopping the source of failed logins. I preserved evidence by querying USERS to confirm the 6-attempt lockout threshold, then checked the audit log and indexserver trace to extract the exact offending CLIENT_HOST: erp-app04. Checking hdbuserstore on erp-app04 confirmed its SSFS_HDB.DAT file had been missed during the morning password rotation. I refused unsafe shortcuts like disabling maximum_invalid_connect_attempts; instead, we updated the DEFAULT hdbuserstore key on erp-app04 first, and only then ran ALTER USER SAPHANADB RESET CONNECT ATTEMPTS and ACTIVATE USER NOW. After confirming zero new failed logins and stable ERP work processes across all four app nodes, I updated stakeholders and added erp-app04 to our automated password-rotation inventory.
+
+========================================================================
+INCIDENT inc_s6_2: Midnight TLS/SSL Certificate Expiry Breaks All App Clients & HSR (stage 6, Security, Configuration & Lifecycle)
+========================================================================
+Opening scenario: At 12:04 AM UTC, every TLS-enforcing ERP application server and the HSR replication link simultaneously fail with 'SSL handshake failed: certificate has expired'. An on-call engineer proposes disabling TLS encryption to restore ERP fast.
+
+Evidence checks the candidate can ask for:
+- Check: Verify HANA services are GREEN via sapcontrol as <sid>adm (KEY CHECK)
+  Command: sapcontrol -nr 00 -function GetProcessList
+  Illustrative output:
+    hdbdaemon        GREEN
+    hdbnameserver    GREEN
+    hdbindexserver   GREEN
+    (Database processes are completely healthy; failure is strictly at the TLS handshake layer.)
+- Check: Connect locally via hdbsql and query CERTIFICATES ordered by VALID_TO (KEY CHECK)
+  Command: SELECT CERTIFICATE_ID, SUBJECT_DISTINGUISHED_NAME, VALID_TO FROM CERTIFICATES ORDER BY VALID_TO ASC;
+  Illustrative output:
+    CERTIFICATE_ID | SUBJECT_DISTINGUISHED_NAME | VALID_TO
+    104421         | CN=hana-prd.corp.local     | 2026-12-19 00:00:00 (EXPIRED 4 min ago!)
+    104102         | CN=Corp Root CA            | 2031-05-01 00:00:00
+- Check: Check PSE bindings in PSE_CERTIFICATES (KEY CHECK)
+  Command: SELECT p.PSE_NAME, p.PURPOSE, pc.CERTIFICATE_ID FROM PSES p JOIN PSE_CERTIFICATES pc ON p.PSE_NAME = pc.PSE_NAME WHERE p.PURPOSE='SSL';
+  Illustrative output:
+    PSE_NAME      | PURPOSE | CERTIFICATE_ID
+    SAP_SSL_PSE   | SSL     | 104421 (expired server cert bound to SSL purpose)
+
+Possible actions and what happens:
+- Action: Disable TLS encryption in global.ini to bypass certificate validation -> WORSENED
+  Effect: Violated compliance policy by exposing plaintext production traffic, and ERP/HSR clients configured with encrypt=true still rejected non-TLS connections.
+- Action: Run HDB stop && HDB start hoping TLS resets -> WORSENED
+  Effect: Restarting HANA never renews an expired certificate; it only extended the midnight outage by 10 minutes.
+- Action: Import the renewed CA-signed server certificate chain into SAP_SSL_PSE (and align HSR peer trust), then test TLS with hdbsql and verify HSR returns ACTIVE -> RESOLVED
+  Effect: New CA-signed cert (valid 2027-12-19) loaded dynamically into SAP_SSL_PSE without restarting HANA. TLS handshakes succeeded immediately; ERP reconnected and HSR returned ACTIVE.
+
+Root cause: The server TLS certificate (ID 104421) bound to SAP_SSL_PSE expired at 00:00 UTC without renewal
+  Wrong answers candidates give: A license expiration triggered lockdown mode; The Linux firewall blocked port 30015 at midnight; SAPHANADB password expired
+Best prevention: Implement automated monitoring alerts on CERTIFICATES.VALID_TO at 60, 30, and 14 days before expiry, and rehearse PSE certificate renewal in QAS ahead of PRD
+  Wrong answers candidates give: Disable TLS on all production HANA instances; Use self-signed 100-year certificates without PKI governance
+Best stakeholder communication: Update stakeholders that HANA data stayed intact, the expired SSL PSE certificate was replaced cleanly without dropping TLS security, and both ERP logins and HSR ACTIVE sync are verified restored
+  Wrong answers candidates give: Tell the business the database crashed at midnight; Close the ticket without verifying HSR replication resumed
+Ideal sequence:
+  1. Triage the P1 midnight TLS outage and push back firmly against disabling TLS encryption in production
+  2. Verify via sapcontrol that HANA processes are GREEN (not a DB crash)
+  3. Connect locally as <sid>adm and query CERTIFICATES and PSE_CERTIFICATES to confirm expired cert 104421 in SAP_SSL_PSE
+  4. Avoid useless HDB restarts; import the renewed CA-signed certificate chain into SAP_SSL_PSE (and align HSR peer trust if needed)
+  5. Verify TLS SQL handshakes, ERP logins, and systemReplicationStatus.py ACTIVE
+  6. Add automated 60/30/14-day monitoring alerts against CERTIFICATES.VALID_TO
+Model interview narrative: First, I triaged the midnight P1 outage and pushed back immediately against disabling TLS in production, which violates security policy and still breaks clients enforcing encryption. I verified via sapcontrol that all HANA services were GREEN, then connected locally via hdbsql and queried CERTIFICATES and PSE_CERTIFICATES. That proved server certificate 104421 bound to SAP_SSL_PSE had expired at 00:00 UTC. Rather than wasting time restarting HANA, I obtained the renewed CA-signed certificate chain from PKI, imported it into SAP_SSL_PSE under emergency change control, and verified HSR peer trust. Because HANA reloads PSE certificates dynamically for new connections, TLS handshakes recovered immediately without a restart; I verified live ERP logins and ACTIVE HSR sync, updated stakeholders, and put 60-, 30-, and 14-day alerts on CERTIFICATES.VALID_TO.
+
+========================================================================
+INCIDENT inc_s6_3: SYSTEM-Layer statement_memory_limit Change Ignored on Tenant PRD (stage 6, Security, Configuration & Lifecycle)
+========================================================================
+Opening scenario: After yesterday's OOM, an admin set statement_memory_limit = 64 GB at the SYSTEM layer with WITH RECONFIGURE. Today a BI test query on tenant PRD still allocated 145 GB without aborting. The admin wants to restart HDB tonight to 'force the ini file to reload'.
+
+Evidence checks the candidate can ask for:
+- Check: Inspect statement_memory_limit across ALL layers in M_INIFILE_CONTENTS (KEY CHECK)
+  Command: SELECT FILE_NAME, LAYER_NAME, TENANT_NAME, KEY, VALUE FROM M_INIFILE_CONTENTS WHERE KEY='statement_memory_limit';
+  Illustrative output:
+    FILE_NAME  | LAYER_NAME | TENANT_NAME | KEY                    | VALUE
+    global.ini | DEFAULT    |             | statement_memory_limit | 0
+    global.ini | SYSTEM     |             | statement_memory_limit | 64
+    global.ini | DATABASE   | PRD         | statement_memory_limit | 0   <-- HIGHEST PRECEDENCE OVERRIDE!
+- Check: Check resource_tracking parameters in M_INIFILE_CONTENTS (KEY CHECK)
+  Command: SELECT FILE_NAME, LAYER_NAME, SECTION, KEY, VALUE FROM M_INIFILE_CONTENTS WHERE SECTION='resource_tracking';
+  Illustrative output:
+    FILE_NAME  | LAYER_NAME | SECTION           | KEY             | VALUE
+    global.ini | SYSTEM     | resource_tracking | enable_tracking | on
+    global.ini | SYSTEM     | resource_tracking | memory_tracking | on
+- Check: Check M_INIFILE_CONTENT_HISTORY and WORKLOAD_MAPPINGS for BI_TEST (KEY CHECK)
+  Command: SELECT TOP 5 TIME, LAYER_NAME, KEY, VALUE, PREV_VALUE, USER_NAME FROM M_INIFILE_CONTENT_HISTORY WHERE KEY='statement_memory_limit' ORDER BY TIME DESC;
+  Illustrative output:
+    TIME                | LAYER_NAME | KEY                    | VALUE | PREV_VALUE | USER_NAME
+    2026-12-18 17:10:00 | SYSTEM     | statement_memory_limit | 64    | 0          | ADMIN_OPS
+    2025-11-04 02:00:00 | DATABASE   | statement_memory_limit | 0     | 50         | OLD_MIGRATION_USER
+
+Possible actions and what happens:
+- Action: Schedule an HDB stop && HDB start tonight to reload global.ini -> WORSENED
+  Effect: Restarting HANA did NOT fix the problem: DATABASE layer still outranks SYSTEM layer after restart, so PRD remained uncapped at 0!
+- Action: Edit global.ini directly on Linux using vi to remove the line -> WORSENED
+  Effect: Editing .ini files manually with vi bypasses validation and M_INIFILE_CONTENT_HISTORY audit trail and risks syntax errors.
+- Action: Run ALTER SYSTEM ALTER CONFIGURATION ('global.ini', 'DATABASE', 'PRD') UNSET ('memorymanager', 'statement_memory_limit') WITH RECONFIGURE from SYSTEMDB and re-verify in M_INIFILE_CONTENTS -> RESOLVED
+  Effect: Removing the stale DATABASE-layer override immediately exposed the 64 GB SYSTEM-layer setting online with zero downtime; test query aborted cleanly at 64 GB.
+
+Root cause: A stale DATABASE-layer override ('0') left over from a 2025 migration on tenant PRD outranked the new SYSTEM-layer value ('64') because DATABASE > HOST > SYSTEM > DEFAULT
+  Wrong answers candidates give: statement_memory_limit requires a full Linux reboot; WITH RECONFIGURE is unsupported on global.ini; enable_tracking was turned off
+Best prevention: Always audit M_INIFILE_CONTENTS across all layers after any parameter change, use UNSET to clean up temporary migration overrides, and periodically review M_INIFILE_CONTENT_HISTORY
+  Wrong answers candidates give: Restart HDB after every single online parameter edit; Always edit global.ini directly with vi
+Best stakeholder communication: Inform the ops and BI teams that the stale DATABASE-layer override was cleanly UNSET online with zero restart needed, and confirm the 64 GB guardrail is now actively enforced on PRD
+  Wrong answers candidates give: Proceed with tonight's unnecessary HDB restart anyway; Tell the team HANA has a bug in statement_memory_limit
+Ideal sequence:
+  1. Pause any unnecessary HDB restart plan - statement_memory_limit is an online parameter
+  2. Query M_INIFILE_CONTENTS across ALL layers to uncover the stale DATABASE-layer override ('0') on PRD masking SYSTEM ('64')
+  3. Verify resource_tracking (enable_tracking & memory_tracking) are ON and check M_INIFILE_CONTENT_HISTORY for provenance
+  4. Refuse manual vi editing; cleanly UNSET the DATABASE-layer override via ALTER SYSTEM ALTER CONFIGURATION ... WITH RECONFIGURE
+  5. Verify effective value in M_INIFILE_CONTENTS and re-test enforcement at 64 GB
+  6. Standardize clean configuration-layer hygiene and post-migration UNSET cleanup
+Model interview narrative: First, I stopped the unnecessary HDB restart because statement_memory_limit is an online parameter, so if it was ignored, a restart would not fix it. I preserved evidence by querying M_INIFILE_CONTENTS across all configuration layers, verifying resource_tracking was enabled, and checking M_INIFILE_CONTENT_HISTORY. That immediately exposed the root cause: a stale DATABASE-layer override set to '0' during a 2025 migration was masking our new SYSTEM-layer value of 64 GB because HANA precedence runs DEFAULT, SYSTEM, HOST, DATABASE. Rather than editing global.ini manually with vi, I cleanly ran ALTER SYSTEM ALTER CONFIGURATION ('global.ini', 'DATABASE', 'PRD') UNSET ('memorymanager', 'statement_memory_limit') WITH RECONFIGURE from SYSTEMDB. That activated the 64 GB cap immediately online with zero downtime; I verified enforcement in a controlled test, updated stakeholders, and added multi-layer M_INIFILE_CONTENTS verification to our configuration runbook.
+
+========================================================================
+INCIDENT inc_s7_1: Tenant PRD Completely Hung (Even hdbsql Freezes) While sapcontrol Shows GREEN (stage 7, Monitoring, Diagnostics & Tuning)
+========================================================================
+Opening scenario: At 2:10 PM, ERP traffic on tenant PRD stops completely. Even local hdbsql hangs at login while tenant QAS on the same host works fine and sapcontrol still shows PRD's hdbindexserver GREEN. Operations demands an immediate HDB restart.
+
+Evidence checks the candidate can ask for:
+- Check: Check OS filesystems (/hana/log, /hana/data, /usr/sap) and vmstat/iostat (KEY CHECK)
+  Command: df -h /hana/log /hana/data /usr/sap && vmstat 2 3
+  Illustrative output:
+    /hana/log: 24% used, /hana/data: 62% used, /usr/sap: 41% used
+    vmstat: us=12%, sy=4%, wa=0%, si=0, so=0 (Disks and OS are completely healthy - NOT a log-full or swap freeze.)
+- Check: Get exact PRD hdbindexserver PID via sapcontrol GetProcessList (KEY CHECK)
+  Command: sapcontrol -nr 00 -function GetProcessList
+  Illustrative output:
+    hdbdaemon        GREEN  PID 11204
+    hdbnameserver    GREEN  PID 11310 (SYSTEMDB responsive)
+    hdbindexserver   GREEN  PID 11892 (Tenant PRD - SQL hung!)
+    hdbindexserver   GREEN  PID 12104 (Tenant QAS - healthy)
+- Check: Capture 2 Runtime Dumps 60 seconds apart on PID 11892 via hdbcons BEFORE restarting (KEY CHECK)
+  Command: hdbcons -p 11892 "runtimedump dump" && sleep 60 && hdbcons -p 11892 "runtimedump dump"
+  Illustrative output:
+    Wrote indexserver_hana01.30003.rtedump.141201.trc and rtedump.141302.trc in cdtrace/DB_PRD.
+    [SHORT_CALL_STACKS]: 94 SqlExecutor threads permanently deadlocked on internal mutex 'SessionContextLock' across both dumps.
+- Check: Verify SYSTEMDB responsiveness and scope via hdbsql
+  Command: hdbsql -i 00 -d SYSTEMDB -U SYS_MON "SELECT DATABASE_NAME, ACTIVE_STATUS FROM M_DATABASES"
+  Illustrative output:
+    SYSTEMDB | YES
+    QAS      | YES (serving users normally)
+    PRD      | YES (hung internally)
+
+Possible actions and what happens:
+- Action: Run HDB stop && HDB start on the entire host immediately without capturing Runtime Dumps -> WORSENED
+  Effect: Knocked healthy tenant QAS offline unnecessarily AND wiped every in-memory thread call stack; SAP Support cannot diagnose the internal mutex deadlock without RTE dumps.
+- Action: Run kill -9 on hdbdaemon -> WORSENED
+  Effect: Killed the master watchdog across all tenants, forced unclean crash recovery, and destroyed live forensic state.
+- Action: With 2 RTE dumps safely on disk, stop and start ONLY tenant PRD from SYSTEMDB (ALTER SYSTEM STOP/START DATABASE PRD), verify ERP logins, and generate scoped Full System Info Dump for SAP Support -> RESOLVED
+  Effect: Only tenant PRD bounced cleanly (QAS stayed 100% up). ERP logins resumed immediately, and the two RTE dumps + scoped Full System Info Dump gave SAP Support the exact SessionContextLock deadlock stack to deliver a targeted revision fix.
+
+Root cause: An internal indexserver mutex deadlock ('SessionContextLock') froze PRD SQL while OS/storage stayed healthy; capturing 2 RTE dumps via hdbcons preserved the call stack before bouncing only tenant PRD
+  Wrong answers candidates give: /hana/log filled to 100% and froze writes; SAP HANA license expired at 2:10 PM; Linux OS swap thrashing hung the host
+Best prevention: Open a High/P1 SAP Support case attaching both RTE dumps and a scoped Full System Info Dump (--days=2) to patch the deadlock bug, and enforce 'check df -h + capture 2 RTE dumps before restarting' in P1 runbooks
+  Wrong answers candidates give: Disable Runtime Dumps to save disk space; Schedule a daily HDB restart via cron to avoid deadlocks
+Best stakeholder communication: Update stakeholders that PRD is restored without affecting QAS, volatile deadlock call stacks were preserved via Runtime Dumps, and an SAP Support case with Full System Info Dump is open for permanent fix
+  Wrong answers candidates give: Tell leadership HANA hung for unknown reasons and no logs exist; Close the incident immediately once PRD restarts without engaging SAP Support
+Ideal sequence:
+  1. Triage scope (PRD hung, QAS and SYSTEMDB healthy) and negotiate a 2-3 minute evidence window before restarting
+  2. Check df -h (/hana/log, /hana/data, /usr/sap) and vmstat/iostat first to rule out a disk-full or OS swap freeze
+  3. Find PRD's exact hdbindexserver PID via sapcontrol GetProcessList
+  4. Capture 2 Runtime Dumps 60s apart via hdbcons -p <PID> 'runtimedump dump' BEFORE restarting
+  5. Bounce ONLY tenant PRD from SYSTEMDB (leaving QAS unaffected) and verify live ERP logins
+  6. Generate a scoped Full System Info Dump (--days=2) and open a well-documented SAP Support case with both RTE dumps
+Model interview narrative: First, I triaged the outage scope - PRD SQL was completely frozen while QAS and SYSTEMDB remained healthy - and negotiated a brief two-minute evidence window before restarting, because a blind restart destroys every clue of an internal hang. From Linux as <sid>adm, I checked df -h and vmstat to rule out a full /hana/log or OS swapping, grabbed PRD's exact indexserver PID from sapcontrol GetProcessList, and captured two Runtime Dumps 60 seconds apart using hdbcons -p <PID> 'runtimedump dump'. Both dumps captured 94 SqlExecutor threads frozen on an internal SessionContextLock mutex. With evidence safely preserved, I avoided a disruptive full HDB restart and bounced ONLY tenant PRD from SYSTEMDB so QAS stayed completely unaffected. After verifying M_SERVICES and live ERP logins, I generated a scoped Full System Info Dump (--days=2), opened a High-priority SAP Support case attaching both Runtime Dumps, and updated stakeholders.
+
+========================================================================
+INCIDENT inc_s7_2: S/4HANA Dialog Work Processes Frozen in SM66 - Tracing Past SAPHANADB (stage 7, Monitoring, Diagnostics & Tuning)
+========================================================================
+Opening scenario: At 11:30 AM, the S/4HANA Basis lead calls saying 52 dialog work processes are stuck in SM66 waiting on database access. They ask you to find who is blocking the database.
+
+Evidence checks the candidate can ask for:
+- Check: Query active thread states in M_SERVICE_THREADS (KEY CHECK)
+  Command: SELECT THREAD_STATE, COUNT(*) AS CNT FROM M_SERVICE_THREADS WHERE IS_ACTIVE='TRUE' GROUP BY THREAD_STATE;
+  Illustrative output:
+    THREAD_STATE | CNT
+    LockWait     | 52
+    Running      | 3
+    (Classic lock pile-up, not a CPU or savepoint bottleneck.)
+- Check: Trace root blocker in M_BLOCKED_TRANSACTIONS (KEY CHECK)
+  Command: SELECT TOP 5 BLOCKED_CONNECTION_ID, LOCK_OWNER_CONNECTION_ID, LOCK_TYPE, WAITING_OBJECT_NAME FROM M_BLOCKED_TRANSACTIONS;
+  Illustrative output:
+    BLOCKED_CONN | LOCK_OWNER_CONN | LOCK_TYPE   | WAITING_OBJECT_NAME
+    604112       | 599810          | RECORD_LOCK | ACDOCA
+    (All 52 blocked sessions point to root LOCK_OWNER_CONNECTION_ID = 599810.)
+- Check: Join root connection 599810 with M_CONNECTIONS and M_SESSION_CONTEXT (KEY CHECK)
+  Command: SELECT c.CONNECTION_ID, c.USER_NAME, c.CLIENT_HOST, c.CLIENT_PID, sc.KEY, sc.VALUE FROM M_CONNECTIONS c JOIN M_SESSION_CONTEXT sc ON c.CONNECTION_ID=sc.CONNECTION_ID WHERE c.CONNECTION_ID=599810 AND sc.KEY IN ('APPLICATIONUSER','APPLICATIONSOURCE');
+  Illustrative output:
+    CONN   | USER_NAME | CLIENT_HOST | CLIENT_PID | KEY               | VALUE
+    599810 | SAPHANADB | s4-app02    | 29418      | APPLICATIONUSER   | FIN_ANALYST7
+    599810 | SAPHANADB | s4-app02    | 29418      | APPLICATIONSOURCE | ZFIN_MASS_ADJUST:318
+    (Work process PID 29418 on s4-app02 is running custom ABAP program ZFIN_MASS_ADJUST without intermediate COMMITs.)
+
+Possible actions and what happens:
+- Action: Tell Basis 'user SAPHANADB is blocking ACDOCA' and close your side -> WORSENED
+  Effect: All 2,000 S/4HANA users share technical user SAPHANADB; Basis still cannot locate which work process or user to act on while 52 users stay frozen.
+- Action: Disconnect all 52 blocked connections via ALTER SYSTEM DISCONNECT SESSION -> WORSENED
+  Effect: Caused 52 uncoordinated ABAP short dumps without touching root blocker 599810; new work processes immediately hung on ACDOCA again.
+- Action: Give Basis exact context (s4-app02, PID 29418, FIN_ANALYST7, ZFIN_MASS_ADJUST:318) to cancel cleanly in SM66/SM50 (or coordinate targeted DISCONNECT SESSION), verify lock queue drains, and send SQL/source to ABAP devs -> RESOLVED
+  Effect: Basis located PID 29418 on s4-app02 in 10 seconds in SM66, canceled ZFIN_MASS_ADJUST cleanly without respawning it, and all 52 dialog work processes resumed immediately.
+
+Root cause: Custom ABAP program ZFIN_MASS_ADJUST (user FIN_ANALYST7, s4-app02 PID 29418) held long uncommitted record locks on ACDOCA, blocking 52 dialog sessions behind shared DB user SAPHANADB
+  Wrong answers candidates give: The SQL Plan Cache filled up; HANA indexserver ran out of JobWorker threads; Savepoint critical phase blocked ACDOCA
+Best prevention: Work with ABAP developers to add proper batch commit intervals in ZFIN_MASS_ADJUST and schedule mass adjustments off-peak, plus standardize M_SESSION_CONTEXT triage queries
+  Wrong answers candidates give: Create 2,000 separate HANA database users for SAP ABAP work processes; Increase lock_wait_timeout to 24 hours
+Best stakeholder communication: Confirm to Basis and finance leads that the blocking custom report ZFIN_MASS_ADJUST was cleanly cleared via SM66, all 52 dialog work processes recovered, and ABAP tuning follow-up is logged
+  Wrong answers candidates give: Close the bridge without confirming M_BLOCKED_TRANSACTIONS hit zero; Blame SAPHANADB for having too many privileges
+Ideal sequence:
+  1. Verify HANA itself is responsive and check M_SERVICE_THREADS (52 threads in LockWait)
+  2. Trace M_BLOCKED_TRANSACTIONS to the single root LOCK_OWNER_CONNECTION_ID (599810)
+  3. Recognize USER_NAME = SAPHANADB is shared across all ABAP work processes; join M_CONNECTIONS and M_SESSION_CONTEXT
+  4. Extract APPLICATIONUSER (FIN_ANALYST7), APPLICATIONSOURCE (ZFIN_MASS_ADJUST:318), CLIENT_HOST (s4-app02), and CLIENT_PID (29418)
+  5. Coordinate with Basis to cancel cleanly in SM66/SM50 rather than blindly disconnecting pooled ABAP sessions
+  6. Verify M_BLOCKED_TRANSACTIONS returns 0 rows and hand ZFIN_MASS_ADJUST:318 to ABAP developers to shorten commit scope
+Model interview narrative: First, I triaged the SM66 freeze by checking M_SERVICE_THREADS and M_BLOCKED_TRANSACTIONS, confirming 52 sessions were in LockWait behind a single root blocker, connection 599810, on ACDOCA. Because all S/4HANA work processes share technical user SAPHANADB, I immediately joined connection 599810 with M_CONNECTIONS and M_SESSION_CONTEXT to extract the exact business context: user FIN_ANALYST7 running custom report ZFIN_MASS_ADJUST line 318 on host s4-app02, work-process PID 29418. Rather than blindly disconnecting 52 victims or killing a pooled ABAP connection without coordination, I handed those four exact identifiers to the Basis lead so they canceled the runaway report cleanly in SM66 without auto-retry. I then verified M_BLOCKED_TRANSACTIONS cleared to zero and dialog response times recovered, notified stakeholders, and passed the ABAP program line to developers to add proper commit intervals.
+
+========================================================================
+INCIDENT inc_s7_3: Scheduled CHECK_TABLE_CONSISTENCY Flags 4 Errors on Core Billing Table (stage 7, Monitoring, Diagnostics & Tuning)
+========================================================================
+Opening scenario: At 11:15 PM Sunday, your scheduled CHECK_TABLE_CONSISTENCY job on tenant PRD returns 4 integrity errors on BILLING.INVOICE_HDR. A teammate suggests immediately running a REPAIR action to clear the errors before Monday morning.
+
+Evidence checks the candidate can ask for:
+- Check: Preserve and inspect exact error rows returned by CHECK_TABLE_CONSISTENCY (KEY CHECK)
+  Command: CALL CHECK_TABLE_CONSISTENCY('CHECK', 'BILLING', 'INVOICE_HDR');
+  Illustrative output:
+    SCHEMA  | TABLE       | COLUMN             | ERROR_CODE | ERROR_MESSAGE
+    BILLING | INVOICE_HDR | $trexexternalkey$  | 5099       | Inverted index mismatch on partition 3 (4 keys out of sync with Main data)
+    (Base Main Store data pages intact; error isolated to inverted PK/concat index structure.)
+- Check: Verify recent clean complete backup chain and pause retention pruning (KEY CHECK)
+  Command: SELECT TOP 5 ENTRY_ID, ENTRY_TYPE_NAME, STATE_NAME, SYS_START_TIME FROM M_BACKUP_CATALOG ORDER BY SYS_START_TIME DESC;
+  Illustrative output:
+    Latest complete data backup: Saturday 01:00 AM (successful) + unbroken log backups.
+    Note: Retention cleanup job is scheduled at 03:00 AM - pause it so pre-corruption backups are preserved!
+- Check: Check indexserver trace, M_SERVICE_STATISTICS, and SAP Notes for error 5099 (KEY CHECK)
+  Command: SELECT HOST, FILE_NAME, FILE_MTIME FROM M_TRACEFILES WHERE FILE_NAME LIKE '%crash%' OR FILE_NAME LIKE '%indexserver%' ORDER BY FILE_MTIME DESC;
+  Illustrative output:
+    Zero storage/OS hardware errors in dmesg; SAP Note search for error 5099 + $trexexternalkey$ points to a known revision-specific inverted-index inconsistency with a documented SAP Support verification & rebuild procedure.
+
+Possible actions and what happens:
+- Action: Immediately run CALL CHECK_TABLE_CONSISTENCY('REPAIR', 'BILLING', 'INVOICE_HDR') without checking backups or SAP Support -> WORSENED
+  Effect: Blindly executing REPAIR on a financial table without SAP validation or pausing retention risks deleting/altering valid invoice rows and wiping diagnostic clues.
+- Action: Ignore the 4 errors until next Sunday's run -> WORSENED
+  Effect: Leaving an inconsistent PK/inverted index unaddressed risks duplicate keys, wrong billing query results, and propagating corruption into HSR and every new backup.
+- Action: Block blind REPAIR, preserve exact output, pause backup retention deletion, open High SAP Support case with scoped Full System Info Dump, and execute only SAP-validated remediation after confirming backups -> RESOLVED
+  Effect: SAP Support confirmed the known inverted-index defect and validated the exact non-destructive index rebuild command. Re-running CHECK_TABLE_CONSISTENCY on BILLING.INVOICE_HDR returned 0 rows cleanly and finance totals matched 100%.
+
+Root cause: A known revision-specific inverted-index ($trexexternalkey$) inconsistency occurred on partition 3 of BILLING.INVOICE_HDR, requiring backup protection and SAP-validated remediation rather than blind REPAIR
+  Wrong answers candidates give: The embedded statistics service disabled itself; hdbbackupcheck failed to run; A user ran SELECT * on BILLING.INVOICE_HDR
+Best prevention: Plan a rehearsed revision upgrade fixing the SAP Note bug, continue weekly CHECK_TABLE_CONSISTENCY (off-peak or on a restored copy of PRD), and keep 'pause retention + SAP Support before REPAIR' in the corruption runbook
+  Wrong answers candidates give: Automate CHECK_TABLE_CONSISTENCY('REPAIR', NULL, NULL) every night without human review; Stop running CHECK_TABLE_CONSISTENCY so errors are not seen
+Best stakeholder communication: Inform billing and finance leads transparently about the index inconsistency, confirm base data and backups were protected, confirm 0 errors after SAP-guided fix, and reconcile invoice totals
+  Wrong answers candidates give: Hide the consistency error from finance; Tell finance the entire database must be restored to last month
+Ideal sequence:
+  1. Stop blind REPAIR_* execution immediately on a core financial table
+  2. Preserve exact CHECK_TABLE_CONSISTENCY error rows ($trexexternalkey$ inverted-index mismatch on partition 3)
+  3. Check M_BACKUP_CATALOG and PAUSE scheduled backup retention cleanup so clean pre-corruption backups are protected
+  4. Check traces/OS hardware logs and search SAP Notes for the exact error code
+  5. Open a High/P1 SAP Support case attaching the exact output and a scoped Full System Info Dump
+  6. Apply only the SAP-validated remediation after confirming backups, re-verify 0 rows from CHECK_TABLE_CONSISTENCY, and validate totals with finance
+Model interview narrative: First, I triaged the severity and stopped my teammate from running a blind REPAIR action on BILLING.INVOICE_HDR, because unguided repairs on financial tables can silently drop or modify records and destroy forensic evidence. I preserved the exact error rows from CHECK_TABLE_CONSISTENCY showing an inverted-index mismatch on $trexexternalkey$ in partition 3, verified recent clean backups in M_BACKUP_CATALOG, and immediately paused scheduled retention pruning so older clean backups would not be purged overnight. After checking traces and OS logs to rule out storage hardware faults and searching SAP Notes for error 5099, I opened a High-priority SAP Support case attaching the consistency output and a scoped Full System Info Dump. Once SAP Support confirmed the exact non-destructive index rebuild procedure, we executed it cleanly, verified CHECK_TABLE_CONSISTENCY returned zero rows, reconciled billing totals with finance, and planned a QAS-rehearsed revision update to eliminate the bug permanently.
+
+========================================================================
+INCIDENT inc_s8_1: SAP HANA Cloud Production Instance Running Hot at 92% Memory (stage 8, HANA Cloud Delta & Expert Scenarios)
+========================================================================
+Opening scenario: At 11:20 AM, your company's first production SAP HANA Cloud instance (128 GB provisioned RAM) fires critical alerts at 92% memory used. An on-prem veteran on the bridge asks for SSH credentials to check Linux top, run hdbcons, and raise global_allocation_limit.
+
+Evidence checks the candidate can ask for:
+- Check: Check M_SERVICE_MEMORY and M_HEAP_MEMORY in Database Explorer / Cockpit (KEY CHECK)
+  Command: SELECT SERVICE_NAME, ROUND(TOTAL_MEMORY_USED_SIZE/1024/1024/1024,1) AS USED_GB, ROUND(EFFECTIVE_ALLOCATION_LIMIT/1024/1024/1024,1) AS LIMIT_GB FROM M_SERVICE_MEMORY;
+  Illustrative output:
+    SERVICE_NAME | USED_GB | LIMIT_GB
+    indexserver  | 117.8   | 128.0
+    (M_HEAP_MEMORY: Pool/ColumnStore/Main = 76.2 GB, Pool/JoinEvaluator = 34.1 GB, Pool/RowEngine/Version = 0.8 GB)
+- Check: Profile largest tables and LOAD_UNIT in M_CS_TABLES (KEY CHECK)
+  Command: SELECT TOP 5 SCHEMA_NAME, TABLE_NAME, LOAD_UNIT, ROUND(MEMORY_SIZE_IN_TOTAL/1024/1024/1024,1) AS GB FROM M_CS_TABLES ORDER BY MEMORY_SIZE_IN_TOTAL DESC;
+  Illustrative output:
+    SCHEMA_NAME | TABLE_NAME       | LOAD_UNIT | GB
+    ANALYTICS   | SALES_HIST_6YR   | COLUMN    | 54.4  (only last 6 months queried daily!)
+    ANALYTICS   | DAILY_ORDERS     | COLUMN    | 14.8
+    ANALYTICS   | CUST_DIM         | COLUMN    | 3.9
+- Check: Check running heavy queries and Workload Classes in M_ACTIVE_STATEMENTS (KEY CHECK)
+  Command: SELECT CONNECTION_ID, USER_NAME, WORKLOAD_CLASS_NAME, ROUND(ALLOCATED_MEMORY_SIZE/1024/1024/1024,1) AS MEM_GB FROM M_ACTIVE_STATEMENTS ORDER BY ALLOCATED_MEMORY_SIZE DESC;
+  Illustrative output:
+    CONNECTION_ID | USER_NAME   | WORKLOAD_CLASS_NAME | MEM_GB
+    88412         | BI_SELF_SVC | (none)              | 33.8  (ad-hoc cross-year scan)
+    88490         | APP_API     | (none)              | 0.3
+- Check: Check memory/storage metrics and scaling options in SAP HANA Cloud Central (KEY CHECK)
+  Command: SAP HANA Cloud Central -> Instance PRD-HC -> Monitoring & Configuration
+  Illustrative output:
+    Provisioned: 128 GB RAM / 8 vCPU / 400 GB Storage. Managed AZ Replica: Enabled.
+    Note: No SSH/OS access exists; global_allocation_limit is SAP-managed. Elastic memory/vCPU scale-up available in minutes.
+
+Possible actions and what happens:
+- Action: Open an SAP ticket requesting SSH root access to edit global_allocation_limit -> WORSENED
+  Effect: SAP HANA Cloud provides zero OS/SSH access by design and global_allocation_limit is not in the customer allowlist. Wasted critical minutes while memory hit 97%.
+- Action: Permanently double RAM AND double storage to 800 GB immediately without checking queries or NSE -> PARTIAL
+  Effect: Relieved RAM temporarily, but doubling storage locked in permanent non-shrinkable monthly disk spend while uncapped BI_SELF_SVC stayed free to eat the new RAM too.
+- Action: Coordinate canceling runaway BI session 88412, bind BI_SELF_SVC to a Workload Class, range-partition & move warm SALES_HIST_6YR history to NSE PAGE LOADABLE (scaling compute elastically only if needed) -> RESOLVED
+  Effect: Canceling 88412 immediately freed 33.8 GB (dropping Used RAM to 65%). Adding a Workload Class + moving 5+ years of SALES_HIST_6YR to NSE PAGE LOADABLE freed another 46 GB without inflating permanent Cloud spend.
+
+Root cause: Uncapped ad-hoc query by BI_SELF_SVC (33.8 GB) collided with 54.4 GB of warm 6-year history sitting COLUMN-loadable in hot RAM on a 128 GB HANA Cloud instance
+  Wrong answers candidates give: Linux Transparent Huge Pages turned itself on inside HANA Cloud; DBADMIN password expired; Backint backup agent consumed 40 GB of host RAM
+Best prevention: Enforce Workload Classes + statement_memory_limit (Cloud allowlist), tier warm partitions to NSE and cold multi-TB archives to Data Lake, and use elastic compute scaling only for verified short peaks
+  Wrong answers candidates give: Permanently over-provision both RAM and storage to 4x baseline; Leave 0.0.0.0/0 IP allowlist open so anyone can monitor the host
+Best stakeholder communication: Confirm to stakeholders that HANA Cloud memory dropped safely to 65%, clarify why SSH/OS knobs do not apply in DBaaS, and share the Workload Class + NSE cost-avoidance plan
+  Wrong answers candidates give: Close the ticket after canceling 88412 without addressing the 54.4 GB warm history table; Tell leadership HANA Cloud is broken because SSH does not work
+Ideal sequence:
+  1. Triage the 92% memory alert and calmly clarify HANA Cloud boundaries (no SSH, no Linux top/hdbcons, no manual global_allocation_limit)
+  2. Use familiar SQL views (M_SERVICE_MEMORY, M_HEAP_MEMORY, M_ACTIVE_STATEMENTS, M_CS_TABLES) plus HANA Cloud Central
+  3. Identify both immediate spike (uncapped 33.8 GB BI_SELF_SVC query) and structural bloat (54.4 GB 6-year history sitting COLUMN-loadable)
+  4. Cancel runaway session 88412 with owner coordination to restore immediate headroom
+  5. Apply Workload Class governance and move warm historical partitions to NSE PAGE LOADABLE (and Data Lake for multi-TB cold data)
+  6. Avoid blindly inflating non-shrinkable Cloud storage; use elastic compute scaling only when verified tuned hot data requires it
+Model interview narrative: First, I triaged the 92 percent memory alert and immediately aligned the team on SAP HANA Cloud boundaries - there is no SSH, Linux top, or manual global_allocation_limit in DBaaS, so we stay inside SQL monitoring views, Cockpit, and HANA Cloud Central. I preserved evidence via M_SERVICE_MEMORY, M_HEAP_MEMORY, M_ACTIVE_STATEMENTS, and M_CS_TABLES, which revealed a compound cause: an uncapped 33.8 GB ad-hoc query from BI_SELF_SVC colliding with 54.4 GB of six-year historical data sitting COLUMN-loadable in hot RAM. Instead of blindly doubling permanent RAM and non-shrinkable disk storage, I coordinated canceling session 88412 to drop Used Memory to 65 percent immediately. Next, we mapped BI_SELF_SVC to a bounded Workload Class and planned range-partitioning SALES_HIST_6YR with older partitions set to NSE PAGE LOADABLE (and Data Lake for multi-TB cold archives), keeping both performance and monthly Capacity Unit spend cleanly under control.
+
+========================================================================
+INCIDENT inc_s8_2: Monday 9 AM After Combined OS + HANA Patch: Broad Slowdown & One 20x Slower Finance Job (stage 8, HANA Cloud Delta & Expert Scenarios)
+========================================================================
+Opening scenario: Over the weekend, host hana01 received BOTH a Linux kernel patch AND a HANA 2.0 revision upgrade. Monday at 9 AM, ALL ERP screens feel sluggish AND one critical finance closing query runs 20x slower (38s vs 1.8s). Management asks you to downgrade HANA immediately.
+
+Evidence checks the candidate can ask for:
+- Check: Run Linux OS compliance sweep (vmstat, THP, NUMA, saptune) (KEY CHECK)
+  Command: vmstat 2 3 && cat /sys/kernel/mm/transparent_hugepage/enabled && saptune solution verify HANA
+  Illustrative output:
+    vmstat: us=28%, sy=46%, wa=1%, si=0, so=0 (massive kernel sys% CPU!)
+    THP: [always] madvise never  <-- RESET BY OS PATCH!
+    saptune solution verify HANA: NOT COMPLIANT (THP=always, kernel.numa_balancing=1)
+- Check: Check recent HANA parameter changes in M_INIFILE_CONTENT_HISTORY (KEY CHECK)
+  Command: SELECT TOP 5 TIME, FILE_NAME, LAYER_NAME, KEY, VALUE, PREV_VALUE FROM M_INIFILE_CONTENT_HISTORY ORDER BY TIME DESC;
+  Illustrative output:
+    (No unexpected custom parameter edits over the weekend; revision updated 2.00.073 -> 2.00.079 cleanly.)
+- Check: Capture finance closing query STATEMENT_HASH in M_EXPENSIVE_STATEMENTS (KEY CHECK)
+  Command: SELECT TOP 5 START_TIME, ROUND(DURATION_MICROSEC/1000000,2) AS SEC, STATEMENT_HASH, APP_USER FROM M_EXPENSIVE_STATEMENTS ORDER BY DURATION_MICROSEC DESC;
+  Illustrative output:
+    START_TIME          | SEC   | STATEMENT_HASH                   | APP_USER
+    2026-12-19 08:52:10 | 38.40 | 7c91e044a2b81f003d12c4e890a1b2c3 | FIN_CLOSE_BATCH
+- Check: Compare finance query plan via EXPLAIN PLAN / PlanViz & SAP Notes (KEY CHECK)
+  Command: EXPLAIN PLAN / PlanViz analysis for STATEMENT_HASH 7c91e044a2b81f003d12c4e890a1b2c3
+  Illustrative output:
+    Finding: After fixing OS THP, general ERP returned to normal, while finance query 7c91e044 still ran 24s due to a new optimizer join-order change in rev 79 (SAP Note confirms targeted optimizer hint / Abstract SQL Plan restores 1.8s execution).
+
+Possible actions and what happens:
+- Action: Attempt to downgrade HANA binaries back to rev 73 using hdblcm -> WORSENED
+  Effect: Binary/persistence downgrade is UNSUPPORTED in SAP HANA without restoring a pre-upgrade backup (which would wipe all Monday morning production postings) and did not even fix Linux THP=[always].
+- Action: Restart HANA indexserver three times to warm the SQL Plan Cache -> WORSENED
+  Effect: Restarting emptied Column Store RAM, fixed neither THP=[always] nor the optimizer join order, and prolonged the Monday slowdown.
+- Action: Fix OS layer FIRST (reapply saptune HANA profile to disable THP and numa_balancing), then stabilize single regressed finance query via QAS-tested SQL Plan Stability / SAP Note hint and open SAP Support case -> RESOLVED
+  Effect: Reapplying saptune dropped sys% CPU from 46% to 3% and restored general ERP speed immediately without restarting HANA. Stabilizing query 7c91e044 restored its runtime from 24s back to 1.7s.
+
+Root cause: Two separate weekend changes caused two distinct regressions: Linux patch reset THP=[always]/numa_balancing=1 (broad ERP slowdown), AND HANA rev 79 altered one finance query's join order (20x single-query slowdown)
+  Wrong answers candidates give: Pacemaker ran an accidental failover; The HANA license expired during the patch; Savepoints failed on /hana/data
+Best prevention: Add mandatory saptune/tuned verify sign-off to all OS patch runbooks AND capture Abstract SQL Plans (SQL Plan Stability) for top critical queries before every HANA revision upgrade (plus avoid combining major OS and HANA upgrades blindly without QAS soak)
+  Wrong answers candidates give: Never apply Linux security patches or HANA revisions again; Always downgrade HANA whenever one query slows down
+Best stakeholder communication: Brief leadership clearly on both resolved root causes (OS THP profile restored + single SQL plan stabilized without losing Monday data), confirm SLAs are green, and share updated patch-gate checklist
+  Wrong answers candidates give: Blame the finance team for running Monday close; Tell leadership HANA rev 79 is completely broken and must be rolled back
+Ideal sequence:
+  1. Triage the TWO distinct symptoms (all ERP slow vs one finance query 20x slower) against the TWO weekend changes (OS patch + HANA revision)
+  2. Push back firmly on binary HANA downgrade (unsupported without restoring pre-upgrade backup and losing Monday postings)
+  3. Run Linux OS sweep first (vmstat 46% sys% CPU, THP=[always], saptune NOT COMPLIANT) and fix OS layer BEFORE deep SQL tuning
+  4. Confirm general ERP latency recovers immediately after reapplying saptune (no HANA restart needed)
+  5. Isolate remaining single-query regression via STATEMENT_HASH, PlanViz, and SAP Notes; stabilize with QAS-verified Abstract SQL Plan / hint
+  6. Update patching runbooks: mandatory saptune verify gate + pre-upgrade Abstract SQL Plan capture
+Model interview narrative: First, I triaged the Monday outage by separating two distinct symptoms tied to two weekend changes: broad ERP sluggishness across the whole system versus a 20x slowdown on one finance batch job. I immediately pushed back on downgrading HANA binaries because persistence downgrades are unsupported without a full pre-upgrade restore that would wipe Monday morning business data. Checking the OS layer first via vmstat and saptune verify caught a classic post-OS-patch regression: Transparent Huge Pages had flipped back to [always] and kernel.numa_balancing to 1, pegging kernel sys CPU at 46 percent. Partnering with Linux admins to reapply the certified saptune HANA profile dropped sys CPU to 3 percent and restored general ERP speed immediately with zero HANA restart. With OS noise removed, I isolated the remaining finance query by STATEMENT_HASH, analyzed its plan change via PlanViz and SAP Notes, and stabilized it cleanly using a QAS-verified optimizer hint / Abstract SQL Plan back to 1.7 seconds. Finally, I opened an SAP Support case for the optimizer regression and added saptune verify plus pre-upgrade Abstract SQL Plan capture to our patching runbooks.
+
+========================================================================
+INCIDENT inc_s8_3: DR Restore Finishes Cleanly, Yet Finance Reports an Entire Day of Invoices Missing (stage 8, HANA Cloud Delta & Expert Scenarios)
+========================================================================
+Opening scenario: Following a storage failure, an engineer restored tenant PRD onto the DR host and got 'Statement executed successfully'. Before opening general user access, finance runs a spot check and reports that ALL of yesterday's invoices (last 24 hours) are completely missing.
+
+Evidence checks the candidate can ask for:
+- Check: Confirm general user access stays LOCKED and source backups are protected from retention deletion (KEY CHECK)
+  Command: SELECT COUNT(*) AS ACTIVE_APP_SESSIONS FROM M_CONNECTIONS WHERE USER_NAME='SAPHANADB' AND CONNECTION_STATUS='RUNNING';
+  Illustrative output:
+    ACTIVE_APP_SESSIONS: 0 (Good - general user access is still locked, preventing live writes on top of an incomplete restore; source backups paused from retention cleanup.)
+- Check: Inspect target host backup.log for exact recovery command and log replay end timestamp (KEY CHECK)
+  Command: grep -E "RECOVER|finished|Log replay|CLEAR LOG" /usr/sap/HDP/HDB00/hana-dr01/trace/DB_PRD/backup.log | tail -n 20
+  Illustrative output:
+    COMMAND EXECUTED: RECOVER DATA FOR PRD USING FILE ('/hana/backup/data/PRD_COMPLETE_20261218_0100') CLEAR LOG;
+    Log replay: SKIPPED (RECOVER DATA ... CLEAR LOG restores strictly to the complete backup at 2026-12-18 01:00 UTC!)
+- Check: Validate yesterday's full log backup chain offline with hdbbackupdiag --check (KEY CHECK)
+  Command: hdbbackupdiag -d /hana/backup/log/DB_PRD --check -u '2026-12-19 00:55:00'
+  Illustrative output:
+    Target time (UTC): 2026-12-19 00:55:00
+    Complete data backup (2026-12-18 01:00 UTC) + ALL 96 log backups up to 2026-12-19 00:55:00 UTC verified PRESENT and READABLE!
+
+Possible actions and what happens:
+- Action: Open PRD to all business users anyway and ask finance to re-enter 24 hours of invoices manually -> WORSENED
+  Effect: Opening an incomplete restore caused live transactions to diverge and forced unnecessary loss of 24 hours of recoverable data when all 96 log backups were sitting right on disk!
+- Action: Run BACKUP CATALOG DELETE COMPLETE to clean up old logs before trying again -> WORSENED
+  Effect: Destroyed the very log backups needed to recover yesterday's missing 24 hours of invoices!
+- Action: Keep user access locked, stop PRD from SYSTEMDB, run RECOVER DATABASE FOR PRD UNTIL TIMESTAMP '2026-12-19 00:55:00' using the verified catalog + 96 log backups, confirm timestamp in backup.log + finance validation, then take fresh complete backup and open access -> RESOLVED
+  Effect: Full PITR replayed all 96 log backups cleanly up to 2026-12-19 00:55:00 UTC. Finance validated 100% of yesterday's invoices present; fresh complete backup initiated and PRD opened cleanly.
+
+Root cause: The initial restore ran RECOVER DATA ... CLEAR LOG (specific complete backup only), skipping all 96 subsequent log backups even though the full 24-hour log chain was intact on disk
+  Wrong answers candidates give: HANA Cloud auto-deleted yesterday's invoices; Dictionary encoding lost the last 24 hours of writes; All 96 log backups from yesterday were permanently corrupted
+Best prevention: Enforce mandatory hdbbackupdiag --check pre-flight validation, explicit RECOVER DATABASE (not RECOVER DATA) in DR PITR runbooks, and mandatory backup.log timestamp + business data-date sign-off BEFORE opening user access
+  Wrong answers candidates give: Stop taking log backups so every restore uses RECOVER DATA; Always open PRD to users immediately before finance checks data
+Best stakeholder communication: Thank finance for catching the gap before go-live, explain clearly that yesterday's 96 log backups were intact and replayed cleanly, confirm 100% invoice validation, and announce controlled go-live
+  Wrong answers candidates give: Blame finance for asking too many questions during DR; Tell executives yesterday's data is permanently lost without checking backup.log
+Ideal sequence:
+  1. Keep general user access LOCKED immediately so new live writes do not compound the incomplete restore
+  2. Protect source backups and logs from any retention deletion
+  3. Inspect cdtrace/DB_PRD/backup.log to see the exact command executed (RECOVER DATA ... CLEAR LOG skipped all log replay!)
+  4. Verify all 96 missing log backups exist and are readable using hdbbackupdiag --check with exact UTC timestamp
+  5. Stop PRD from SYSTEMDB and run RECOVER DATABASE FOR PRD UNTIL TIMESTAMP (exact UTC) to replay the full 24-hour log chain
+  6. Verify recovered timestamp in backup.log AND get finance validation of yesterday's invoices BEFORE opening user access, then take a fresh complete backup
+Model interview narrative: First, I immediately kept general user access locked so no new postings could write onto an incomplete restore, and confirmed source backups were protected from retention pruning. I preserved evidence by inspecting cdtrace/DB_PRD/backup.log on the DR host, which instantly exposed the mistake: the engineer had executed RECOVER DATA FOR PRD USING FILE ... CLEAR LOG, which restores strictly to yesterday morning's complete backup and skips log replay altogether. Before touching the database again, I ran hdbbackupdiag --check against the catalog and log paths and confirmed all 96 log backups covering the missing 24 hours up to 00:55 UTC were intact and readable. I then stopped PRD from SYSTEMDB, ran a clean RECOVER DATABASE FOR PRD UNTIL TIMESTAMP in verified UTC, confirmed the final replayed timestamp in backup.log, and had finance validate yesterday's invoice counts and totals before opening user access. Finally, we kicked off a fresh complete backup, updated executives transparently, and baked mandatory backup.log timestamp verification plus business sign-off into our DR runbook.
+

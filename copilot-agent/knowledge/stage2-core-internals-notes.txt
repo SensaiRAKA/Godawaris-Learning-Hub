@@ -1,0 +1,720 @@
+SAP HANA DBA STUDY NOTES - STAGE 2: Core Internals
+Covers: Persistence, Savepoints, Delta Merge & MVCC
+Why this stage matters: Heavy interview territory: how an in-memory database guarantees durability, processes writes via delta merges, and manages concurrency.
+Source: Godawari's HANA Mastery Studio, https://sensairaka.github.io/Godawaris-Learning-Hub/
+Only verified content is included. Items the app still flags for verification were removed (3 removed from this stage).
+
+========================================================================
+TOPIC s2_persist: Persistence Layer, Data & Log Volumes, Redo Log & Crash Recovery
+========================================================================
+
+Why interviewers ask about Persistence Layer, Data & Log Volumes, Redo Log & Crash Recovery:
+Every senior HANA interview probes the persistence layer to verify you can explain ACID durability in an in-memory engine, diagnose redo log exhaustion, and trace crash recovery step by step without hand-waving.
+
+Key points (Persistence Layer, Data & Log Volumes, Redo Log & Crash Recovery):
+- A COMMIT writes only redo log to disk. Data pages reach the data volume later, at the next savepoint.
+- So commit speed is log-write latency. Slow /hana/log means slow commits for everyone.
+- A log segment can be reused only after it is backed up AND older than the last savepoint. Broken log backups fill the log volume.
+- Savepoints use shadow paging: the last consistent image is never overwritten, so a crash mid-savepoint is safe.
+- Recovery = load row store + last savepoint + replay redo since then + roll back what never committed.
+
+Core concepts (Persistence Layer, Data & Log Volumes, Redo Log & Crash Recovery):
+- SAP HANA's Persistence Layer manages two distinct on-disk storage areas per database service: Data Volumes (/hana/data/<SID>) and Log Volumes (/hana/log/<SID>). Data volumes store page images of tables and undo information written periodically during savepoints; log volumes store sequential redo log entries written synchronously at transaction commit.
+- The log volume is divided into fixed-size files called Log Segments. Incoming commit records first land in in-memory Log Buffers and flush synchronously to the active log segment on disk before the client receives a commit acknowledgment.
+- Under log_mode=normal (mandatory for production), a full log segment is backed up automatically and only becomes reusable (Free/Truncated) after it has been both backed up AND covered by a subsequent savepoint. Under log_mode=overwrite, log segments are overwritten after a savepoint without log backups, disabling point-in-time recovery.
+- During Crash Recovery after an abrupt shutdown or power loss, HANA restarts services, loads the Row Store into RAM, restores page state from the last completed savepoint in the data volumes, replays all committed redo log entries recorded after that savepoint, and rolls back uncommitted transactions using undo logs.
+
+How it works (Persistence Layer, Data & Log Volumes, Redo Log & Crash Recovery):
+- Transaction modifies data in RAM -> changes generate redo log records in memory log buffers and undo records in memory/data pages.
+- On COMMIT -> log buffer flushes synchronously to the active redo log segment on /hana/log; client receives COMMIT confirmation only after disk write completes.
+- When a log segment fills (or log_backup_timeout_s elapses), automatic log backup copies the segment to the backup destination; once backed up and past the last savepoint, the segment is marked Free for reuse.
+- On crash restart -> Row Store loads -> Persistence reloads the last consistent savepoint -> Redo log entries after the savepoint position are replayed forward -> Open uncommitted transactions are rolled back -> SQL port opens.
+
+Deep dive: The commit path, step by step [topic s2_persist]
+In one line: Change in memory, redo record in the log buffer, buffer flushed to /hana/log, then COMMIT returns. Nothing else has to hit disk.
+HANA groups commits that arrive close together into one log flush (group commit), so a busy system does not do one disk write per transaction. That is also why log latency, not log throughput, is the number that hurts OLTP users.
+SAP's storage KPIs for log volumes are built around small, latency-sensitive writes: a 4 KB log write is expected to complete in about a millisecond on certified storage. Measure it in M_VOLUME_IO_TOTAL_STATISTICS for TYPE = 'LOG' before blaming the database.
+  Step | Where | Blocks the commit?
+  1. Row changed | Memory (delta store, undo) | No
+  2. Redo record written | Log buffer in memory | No
+  3. Log buffer flushed | Active log segment on /hana/log | Yes: commit waits for this
+  4. COMMIT acknowledged | Client | -
+  5. Dirty pages written | Data volume, at next savepoint | No (asynchronous)
+  Code:
+    SELECT HOST, PORT, TYPE,
+      ROUND(TOTAL_WRITE_TIME / NULLIF(TOTAL_WRITES,0), 0) AS AVG_WRITE_US
+    FROM M_VOLUME_IO_TOTAL_STATISTICS
+    WHERE TYPE = 'LOG';
+Self-check question: CPU is idle, memory is fine, but every commit takes 20 ms instead of 1 ms. Where do you look first?
+Self-check answer: Log write latency on /hana/log. Commit waits for the log flush, so slow log storage makes every write transaction slow while everything else looks healthy.
+
+Deep dive: Log segment lifecycle [topic s2_persist]
+In one line: A segment moves from Writing to Closed, gets backed up, gets covered by a savepoint, and only then becomes Free.
+Two independent conditions must both be true before a segment can be reused, and HSR can add a third (shipped to the secondary). That is why 'log volume full' almost always traces back to a failing log backup (Backint down, backup target full) or, with replication, a disconnected secondary that still needs the log.
+Once segments are Free, ALTER SYSTEM RECLAIM LOG returns their space to the file system. It does not free segments that still need backing up.
+  STATE | Meaning | Reusable?
+  Writing | Currently receiving redo | No
+  Closed | Full, not yet covered by a savepoint | No
+  Truncated | Covered by a savepoint, waiting for log backup | No
+  BackedUp | Backed up, waiting for a savepoint | No
+  RetainedFree | Backed up and covered by a savepoint, kept for a disconnected HSR secondary | No (until the secondary syncs or the retention cap is hit)
+  Free | Backed up and covered by a savepoint | Yes
+Self-check question: M_LOG_SEGMENTS shows hundreds of segments in state Truncated and the log volume is 95% full. What is broken?
+Self-check answer: Log backups. Truncated means 'past the savepoint but not yet backed up'. In log_mode normal those segments cannot be reused until a log backup succeeds.
+
+Deep dive: Shadow paging and why savepoints are crash-safe [topic s2_persist]
+In one line: A savepoint writes changed pages to new locations and switches one anchor at the end. Until the switch, the old image stays valid.
+Pages changed since the last savepoint are written to free blocks, not over the pages they replace. When everything is written, a small anchor (restart record) is switched to point at the new set. The old pages become free only after that switch.
+This is also why a data volume grows and has internal free space (fragmentation): shadow pages need room. Stage 3 covers reclaiming it.
+Self-check question: Power fails halfway through a savepoint. Is the data volume corrupt?
+Self-check answer: No. The previous savepoint's pages were never overwritten. HANA restarts from that savepoint and replays a little more redo log.
+
+Deep dive: What decides crash recovery time [topic s2_persist]
+In one line: Recovery time is row store size plus redo since the last savepoint plus rolling back big open transactions.
+  Factor | Grows with | You control it by
+  Row store load | Row store size | Keeping application tables in column store
+  Redo replay | Write volume since last savepoint | Healthy savepoints (every 300 s)
+  Rollback | Size of open uncommitted transactions | Commit in batches in long jobs
+  Column re-warm | Columns loaded before the crash | Happens after SQL opens; not blocking
+Self-check question: A batch job had been updating 200 million rows for 2 hours without committing when the host crashed. Why is restart slow?
+Self-check answer: Its redo must be replayed and then all of that uncommitted work rolled back. Huge uncommitted transactions are one of the main reasons recovery is slow.
+
+Worked example: How long until the log volume is full? [topic s2_persist]
+Situation: Log backups to Backint have failed since 02:00 because the backup server is down. /hana/log is 500 GB with 380 GB free. Peak redo generation is about 1.5 GB per minute.
+Step 1: Confirm the cause: segments piling up in a non-free state and the last successful log backup.
+  Code:
+    SELECT STATE, COUNT(*) AS SEGMENTS, ROUND(SUM(TOTAL_SIZE)/1024/1024/1024,1) AS GB
+    FROM M_LOG_SEGMENTS GROUP BY STATE;
+    
+    SELECT TOP 5 ENTRY_TYPE_NAME, STATE_NAME, SYS_START_TIME
+    FROM M_BACKUP_CATALOG WHERE ENTRY_TYPE_NAME = 'log backup'
+    ORDER BY SYS_START_TIME DESC;
+Step 2: Time to full at peak rate: 380 GB / 1.5 GB per min = about 250 minutes, a little over 4 hours. At average load it may be longer, but plan for the peak.
+Step 3: Act on the cause, not the symptom: get the backup target back, or temporarily switch log backups to a file destination with enough space.
+Step 4: Never switch log_mode to overwrite to 'make space'. It breaks the log backup chain and point-in-time recovery until the next full data backup.
+  Free log space | Redo rate | Time to freeze
+  380 GB | 1.5 GB/min (peak) | ~4 h 13 min
+  380 GB | 0.5 GB/min (average) | ~12 h 40 min
+  50 GB | 1.5 GB/min | ~33 min
+Takeaway: Turn 'the log is filling' into a deadline. It tells the bridge call how urgent the backup fix is.
+
+Verified commands (Persistence Layer, Data & Log Volumes, Redo Log & Crash Recovery):
+- Command: SELECT HOST, PORT, VOLUME_ID, STATE, COUNT(*) AS SEGMENTS, ROUND(SUM(TOTAL_SIZE)/1024/1024, 1) AS TOTAL_MB FROM M_LOG_SEGMENTS GROUP BY HOST, PORT, VOLUME_ID, STATE ORDER BY STATE;
+  What it does: Summarizes redo log segments by state (Writing, Closed, Truncated, BackedUp, RetainedFree, Free, Preallocated) and total size.
+  When to use: Investigating /hana/log growth, log-full alerts, or why log segments are not reclaiming.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT HOST, PORT, VOLUME_ID, BUFFER_COUNT, BUFFER_SIZE, SWITCH_WAIT_COUNT, SWITCH_NOWAIT_COUNT FROM M_LOG_BUFFERS;
+  What it does: Shows log buffer configuration and how often commits waited for a free log buffer.
+  When to use: Checking commit latency or I/O bottlenecks on /hana/log.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT FILE_NAME, LAYER_NAME, SECTION, KEY, VALUE FROM M_INIFILE_CONTENTS WHERE KEY IN ('log_mode', 'enable_auto_log_backup', 'log_segment_size_mb');
+  What it does: Displays active persistence log mode, auto log backup setting, and log segment sizing across configuration layers.
+  When to use: Auditing production recoverability or diagnosing log growth.
+  Runs in: sql; environment: both; risk: ro
+- Command: ALTER SYSTEM RECLAIM LOG;
+  What it does: Manually requests reclamation of already-free, non-required log segments on disk.
+  When to use: After fixing a failed log backup destination and confirming a savepoint completed, if excess Free segments still occupy /hana/log.
+  Runs in: sql; environment: onprem; risk: cfg
+
+Verified numbers and defaults (Persistence Layer, Data & Log Volumes, Redo Log & Crash Recovery):
+- Production log_mode setting: normal (overwrite is non-prod/special-case only)
+- Conditions for a log segment to become Free in normal mode: Backed up AND covered by a completed savepoint (plus shipped if HSR retains logs)
+
+What goes wrong in production (Persistence Layer, Data & Log Volumes, Redo Log & Crash Recovery):
+- Symptom: All write transactions freeze across the tenant while read queries still run; alert shows log volume 100% full.
+  Likely cause: Automatic log backups failing because the backup destination is full or backint agent is down
+  Likely cause: Savepoint stuck or stalled preventing segment reuse
+  Likely cause: HSR secondary disconnected while log retention holds segments
+  First check: Check M_LOG_SEGMENTS by STATE, M_BACKUP_CATALOG for recent log backup errors, and df -h on /hana/log and backup target.
+  Fix: Resolve the backup destination or stalled savepoint/HSR blocker first; once log backups resume, run ALTER SYSTEM RECLAIM LOG if needed.
+- Symptom: Commit latency spikes across OLTP workloads even though CPU and RAM look healthy.
+  Likely cause: Slow write I/O on /hana/log storage
+  Likely cause: High SWITCH_WAIT_COUNT in M_LOG_BUFFERS indicating log buffers cannot flush fast enough
+  First check: Inspect M_LOG_BUFFERS (SWITCH_WAIT_COUNT) and M_VOLUME_IO_TOTAL_STATISTICS for the log volume.
+  Fix: Escalate log volume storage latency/throughput issues; ensure /hana/log sits on dedicated low-latency storage isolated from /hana/data.
+- Symptom: Startup crash recovery takes 30+ minutes after an unclean host reboot.
+  Likely cause: Long time elapsed since last completed savepoint created huge redo backlog
+  Likely cause: Heavy uncommitted batch transaction requiring lengthy rollback
+  First check: Tail the indexserver trace file in cdtrace to track redo replay and rollback progress.
+  Fix: Let crash recovery finish cleanly; post-incident, investigate why savepoints were delayed prior to the crash.
+
+Do not (Persistence Layer, Data & Log Volumes, Redo Log & Crash Recovery):
+- Do not switch a production tenant to log_mode=overwrite to escape a log-full emergency; it breaks point-in-time recovery and leaves the system unrecoverable until a new data backup succeeds.
+- Do not manually delete log segment files inside /hana/log from Linux (rm); that corrupts persistence immediately.
+- Do not expect ALTER SYSTEM RECLAIM LOG to free segments that are still unbacked-up (Writing/Truncated without backup) or still needed by an incomplete savepoint.
+
+Weak answer vs strong answer (Persistence Layer, Data & Log Volumes, Redo Log & Crash Recovery):
+- Question: At COMMIT, does HANA write the changed data pages to disk?
+  Weak answer: Yes. At commit HANA writes the changed pages to the data volume and the redo log together, so the change is durable on disk before the client continues. That is how an in-memory database stays safe.
+  Strong answer: No. Only the redo log is flushed to the log volume before the commit returns. Changed pages reach the data volume at the next savepoint. Durability comes from the log; recovery replays it on top of the last savepoint.
+  Why the strong one wins: This is the most common durability question, and the weak answer sounds right.
+- Question: The log volume is almost full. What do you check and what do you never do?
+  Weak answer: I check disk usage with df, then delete the oldest log segment files from /hana/log to make room until backups catch up. Old segments are already in the backups anyway, so removing them is safe.
+  Strong answer: I check segment states in M_LOG_SEGMENTS and the last successful log backup, then fix the backup destination. I never delete files from /hana/log by hand, and I don't switch to overwrite mode, because both destroy recoverability.
+  Why the strong one wins: Deleting log files by hand can corrupt the database. Interviewers listen for this exact never.
+- Question: Why can recovery after a crash take much longer than a normal restart?
+  Weak answer: Because after a crash HANA has to rebuild all column store tables from the log volume before it can open, and on a large system that means reading every log segment since the database was created.
+  Strong answer: It has to replay all redo since the last savepoint and roll back every transaction that never committed. A huge open batch transaction makes that slow. Column tables are not rebuilt; they reload in the background after SQL opens.
+  Why the strong one wins: Naming open transactions and savepoint distance shows you understand the mechanics.
+
+Official references (Persistence Layer, Data & Log Volumes, Redo Log & Crash Recovery):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s2_savepoint: Savepoints: Triggers, Phases, Critical Phase, Parameters & Bottlenecks
+========================================================================
+
+Why interviewers ask about Savepoints: Triggers, Phases, Critical Phase, Parameters & Bottlenecks:
+Savepoints are one of the highest-frequency senior HANA DBA interview topics. Candidates who know the Critical Phase, how it pauses write commits, and how to separate storage latency from lock contention stand out immediately.
+
+Key points (Savepoints: Triggers, Phases, Critical Phase, Parameters & Bottlenecks):
+- A savepoint writes dirty pages to the data volume every 300 seconds by default. It is not the SQL SAVEPOINT statement.
+- Most of the work runs alongside users. Only the short critical phase blocks writers.
+- High CRITICAL_PHASE_WAIT_TIME means something held the lock; high CRITICAL_PHASE_DURATION means slow I/O.
+- Write freezes like clockwork every 5 minutes point straight at savepoints.
+- Shortening the interval rarely fixes freezes. Find the I/O problem or the lock holder.
+
+Core concepts (Savepoints: Triggers, Phases, Critical Phase, Parameters & Bottlenecks):
+- A Savepoint is a database-wide persistence operation that writes all modified (dirty) data pages from RAM to the data volumes on disk, creating a consistent recovery image. It is a persistence mechanism, not a SQL transaction SAVEPOINT.
+- Savepoints are triggered automatically on a timer (savepoint_interval_s, default 300 seconds / 5 minutes) and also automatically during events such as data backups, storage snapshots, clean shutdowns, or manual execution via ALTER SYSTEM SAVEPOINT.
+- Each savepoint has an Asynchronous Phase (the bulk of dirty pages are written while normal transactions continue) and a brief Critical Phase (acquires a consistent point-in-time lock so no new write transactions modify pages while final metadata and remaining dirty pages flush).
+- Because the Critical Phase blocks write transactions from starting or committing while active, a healthy critical phase should finish in milliseconds to a few seconds. When storage I/O stalls or a long internal operation blocks the critical-phase lock, users experience sudden system-wide write freezes every 5 minutes.
+
+How it works (Savepoints: Triggers, Phases, Critical Phase, Parameters & Bottlenecks):
+- Trigger fires (5-min timer, backup, snapshot, shutdown, or manual ALTER SYSTEM SAVEPOINT).
+- Phase 1 (Asynchronous write): Persistence layer writes modified pages to /hana/data while normal reads and writes proceed.
+- Phase 2 (Critical Phase Wait): Savepoint requests the ConsistentChangeLock; it waits for in-flight page-modifying operations to yield while queuing new write requests.
+- Phase 3 (Critical Phase Execution): With the lock held, HANA flushes remaining dirty pages/anchor metadata to establish a consistent savepoint image on disk, then immediately releases the lock.
+- Post-critical cleanup frees obsolete shadow pages and marks older log segments eligible for reuse (once backed up).
+
+Deep dive: Reading M_SAVEPOINTS like a doctor [topic s2_savepoint]
+In one line: Split the savepoint into wait and duration. Each points at a different cause.
+During the critical phase, writers cannot change pages, so users feel any critical phase longer than a second or two as a system-wide pause. Healthy systems show critical phases in milliseconds.
+When the wait is high, the runtime dump or thread view taken during the freeze shows who holds the lock. That evidence is what SAP Support will ask for.
+  Column (microseconds) | High value means | Look at
+  DURATION | Savepoint took long overall | FLUSHED_SIZE and data volume write latency
+  CRITICAL_PHASE_WAIT_TIME | Waited to get the lock | Long-running DDL, threads holding ConsistentChangeLock
+  CRITICAL_PHASE_DURATION | Writing while holding the lock was slow | Data volume I/O latency, very large dirty sets
+  FLUSHED_SIZE | How much was written | Write load; growth over time
+  Code:
+    SELECT TOP 20 START_TIME, PURPOSE,
+      ROUND(DURATION/1000000,2)                 AS DUR_S,
+      ROUND(CRITICAL_PHASE_WAIT_TIME/1000000,2) AS CRIT_WAIT_S,
+      ROUND(CRITICAL_PHASE_DURATION/1000000,2)  AS CRIT_DUR_S,
+      ROUND(FLUSHED_SIZE/1024/1024,0)           AS FLUSH_MB
+    FROM M_SAVEPOINTS ORDER BY START_TIME DESC;
+Self-check question: CRITICAL_PHASE_WAIT_TIME is 30 seconds, CRITICAL_PHASE_DURATION is 0.2 seconds, and disk latency is normal. Is storage the problem?
+Self-check answer: No. The savepoint spent 30 seconds waiting to get the lock, not writing. Some operation held the consistent change lock. Look for long DDL, large non-chunked operations or a known bug, not for storage.
+
+Deep dive: What triggers a savepoint [topic s2_savepoint]
+In one line: The timer, plus backups, snapshots, shutdowns and manual requests. Each one shows as PURPOSE in M_SAVEPOINTS.
+  Trigger | Why
+  Timer (savepoint_interval_s, 300 s) | Limits redo to replay after a crash
+  Data backup / storage snapshot | Needs a consistent image to copy
+  Clean shutdown | Makes restart fast; little or no redo to replay
+  ALTER SYSTEM SAVEPOINT | Manual, for example before a risky operation
+Self-check question: A data backup sits in 'preparing' for minutes before streaming any data. Why might a savepoint be involved?
+Self-check answer: A data backup starts with a savepoint to get a consistent image. If that savepoint is stuck in its critical phase, the backup waits too.
+
+Deep dive: Tuning the interval: the trade-off [topic s2_savepoint]
+In one line: Shorter interval: less redo to replay, more frequent pauses. Longer interval: fewer pauses, slower recovery and more log kept.
+The default of 300 seconds is a sensible balance, and SAP rarely recommends changing it. Treat a change as a last resort after storage and lock analysis, and only with SAP guidance.
+Self-check question: Freezes every 5 minutes last 10 seconds. Someone suggests a 60-second interval so each savepoint is smaller. Good idea?
+Self-check answer: Usually not. You get five times as many critical phases, and if the cause is a lock holder or slow I/O, each one can still pause. Fix the cause first.
+
+Worked example: Freezes every five minutes [topic s2_savepoint]
+Situation: Users report that saves hang for about 15 seconds, roughly every 5 minutes, all day. CPU and memory look normal.
+Step 1: Line up the complaint times with savepoints. Intervals of about 300 seconds and long critical phases confirm the link.
+  Code:
+    SELECT TOP 30 START_TIME, ROUND(CRITICAL_PHASE_WAIT_TIME/1000000,1) AS WAIT_S,
+      ROUND(CRITICAL_PHASE_DURATION/1000000,1) AS CRIT_S
+    FROM M_SAVEPOINTS ORDER BY START_TIME DESC;
+Step 2: Read which part is high. Suppose CRIT_S is 14 s and WAIT_S is near 0: the lock was obtained quickly, but writing under it was slow, so this is I/O.
+Step 3: Check data volume write latency and what else uses that storage (another system, a backup, a snapshot) at the same moments.
+  Code:
+    SELECT HOST, PORT, TYPE,
+      ROUND(TOTAL_WRITE_TIME/NULLIF(TOTAL_WRITES,0),0) AS AVG_WRITE_US
+    FROM M_VOLUME_IO_TOTAL_STATISTICS WHERE TYPE = 'DATA';
+Step 4: Take the evidence (savepoint history, latency, storage graphs) to the storage team. If WAIT_S had been high instead, you would have taken a runtime dump during a freeze to find the lock holder.
+  Pattern | Most likely cause
+  High CRIT_S, low WAIT_S | Slow data volume writes
+  High WAIT_S, low CRIT_S | Something holding the consistent change lock
+  Both normal | Freezes are not savepoints; look at locks or the application
+Takeaway: Two columns split one symptom into two very different root causes. Read them before you call anyone.
+
+Verified commands (Savepoints: Triggers, Phases, Critical Phase, Parameters & Bottlenecks):
+- Command: SELECT TOP 20 HOST, PORT, START_TIME, STATE, PURPOSE, ROUND(DURATION/1000000, 2) AS DUR_SEC, ROUND(CRITICAL_PHASE_WAIT_TIME/1000000, 2) AS CRIT_WAIT_SEC, ROUND(CRITICAL_PHASE_DURATION/1000000, 2) AS CRIT_DUR_SEC, ROUND(FLUSHED_SIZE/1024/1024, 1) AS FLUSH_MB FROM M_SAVEPOINTS ORDER BY START_TIME DESC;
+  What it does: Shows recent savepoints with total duration, critical phase wait time, critical phase duration, and flushed volume in MB.
+  When to use: Investigating periodic 5-minute write pauses, slow backups, or storage latency.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT * FROM M_SAVEPOINT_STATISTICS;
+  What it does: Provides aggregated savepoint averages, maximums, and counts since startup.
+  When to use: Checking historical savepoint health trends across services.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT FILE_NAME, LAYER_NAME, SECTION, KEY, VALUE FROM M_INIFILE_CONTENTS WHERE SECTION = 'persistence' AND KEY LIKE '%savepoint%';
+  What it does: Lists active savepoint parameters such as savepoint_interval_s.
+  When to use: Auditing whether default savepoint settings have been altered.
+  Runs in: sql; environment: both; risk: ro
+- Command: ALTER SYSTEM SAVEPOINT;
+  What it does: Triggers an immediate manual savepoint across the database.
+  When to use: Verifying savepoint behavior after a storage fix or forcing a clean persistence point before maintenance.
+  Runs in: sql; environment: both; risk: cfg
+
+Verified numbers and defaults (Savepoints: Triggers, Phases, Critical Phase, Parameters & Bottlenecks):
+- Default savepoint_interval_s (global.ini -> [persistence]): 300 seconds (5 minutes)
+- M_SAVEPOINTS duration unit: Microseconds (divide by 1,000,000 for seconds)
+
+What goes wrong in production (Savepoints: Triggers, Phases, Critical Phase, Parameters & Bottlenecks):
+- Symptom: Users and batch jobs report 10-to-20-second write freezes occurring like clockwork every 5 minutes.
+  Likely cause: Slow data-volume disk I/O stretching CRITICAL_PHASE_DURATION
+  Likely cause: Heavy dirty-page backlog from massive batch writes saturating storage bandwidth
+  First check: Query M_SAVEPOINTS to compare CRITICAL_PHASE_WAIT_TIME vs CRITICAL_PHASE_DURATION and check M_VOLUME_IO_TOTAL_STATISTICS.
+  Fix: If CRIT_DUR_SEC is high, escalate /hana/data storage latency and throttle peak batch I/O; if CRIT_WAIT_SEC is high, identify blocking threads in M_SERVICE_THREADS.
+- Symptom: CRITICAL_PHASE_WAIT_TIME is very high (tens of seconds) while disk I/O latency is completely normal.
+  Likely cause: A long-running internal operation (e.g., large row-store operation, lob write, or table lock) is delaying acquisition of the ConsistentChangeLock
+  First check: Inspect M_SERVICE_THREADS and M_SAVEPOINTS during the pause, and check indexserver trace for Savepoint critical phase wait stack traces.
+  Fix: Identify and optimize or reschedule the offending concurrent operation; collect a runtime dump if recurring for SAP Support.
+- Symptom: Data backup hangs in the preparing phase before streaming starts.
+  Likely cause: A data backup requires an initial savepoint, which is blocked or stalled waiting on I/O or locks
+  First check: Check M_SAVEPOINTS for an in-progress savepoint and check M_BACKUP_PROGRESS.
+  Fix: Clear the savepoint blocker (storage I/O or blocking thread) rather than aborting and retrying backups blindly.
+
+Do not (Savepoints: Triggers, Phases, Critical Phase, Parameters & Bottlenecks):
+- Do not set savepoint_interval_s to a huge value (like 3600+ seconds) to hide slow savepoints; that creates massive dirty-page bursts and drastically lengthens crash recovery time.
+- Do not trigger repeated manual ALTER SYSTEM SAVEPOINT commands in a loop while a savepoint is already struggling on slow storage.
+- Do not confuse CRITICAL_PHASE_WAIT_TIME (waiting for threads to yield the lock) with CRITICAL_PHASE_DURATION (time spent flushing once the lock is held).
+
+Weak answer vs strong answer (Savepoints: Triggers, Phases, Critical Phase, Parameters & Bottlenecks):
+- Question: What is a savepoint, and is it the same as the SQL SAVEPOINT statement?
+  Weak answer: It is the SQL statement that marks a point inside a transaction so you can roll back to it. HANA also runs it automatically every five minutes for each open transaction, which is why it appears in the monitoring.
+  Strong answer: No. A persistence savepoint writes all changed pages to the data volume as a consistent image, every 300 seconds by default and on backups and shutdown. The SQL SAVEPOINT is a transaction feature for partial rollback. They share only the name.
+  Why the strong one wins: Mixing them up is an instant credibility loss.
+- Question: How do you tell whether savepoint freezes are a storage problem?
+  Weak answer: If the savepoint DURATION is high it is storage. I would show the storage team the M_SAVEPOINTS durations and ask them to move /hana/data to faster disks.
+  Strong answer: I split it: high CRITICAL_PHASE_DURATION with high write latency is storage; high CRITICAL_PHASE_WAIT_TIME with normal latency means a lock holder, which I find with a runtime dump taken during the freeze.
+  Why the strong one wins: The strong answer separates the two causes with evidence.
+- Question: Would you change savepoint_interval_s to fix freezes?
+  Weak answer: Yes, I would set it lower, around one minute, so every savepoint has less to write and each freeze is shorter. More frequent but smaller savepoints are always smoother for users.
+  Strong answer: Only as a last resort with SAP guidance. A shorter interval means more critical phases; a longer one means slower recovery and more log retained. I would fix the I/O or the lock holder first.
+  Why the strong one wins: Knowing the trade-off beats reaching for a parameter.
+
+Official references (Savepoints: Triggers, Phases, Critical Phase, Parameters & Bottlenecks):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s2_merge: Main Store vs Delta Store & Delta Merge Internals
+========================================================================
+
+Why interviewers ask about Main Store vs Delta Store & Delta Merge Internals:
+Delta merge is the mechanism that lets a compressed columnar store absorb high write rates. Interviewers test all merge types, why a merge briefly doubles table memory, how to read M_DELTA_MERGE_STATISTICS, and what to do when auto-merge stalls.
+
+Key points (Main Store vs Delta Store & Delta Merge Internals):
+- Writes go to the delta; the merge rebuilds a compressed main from main plus delta, without blocking writers.
+- The mergedog checks tables regularly and merges when the auto-merge formula says the delta is too big.
+- A merge temporarily needs about twice the main size of the table or partition. Partitioning shrinks that peak.
+- BW and some ETL tools turn auto merge off and send a smart merge after loading. That is by design.
+- A growing delta that never merges means slow reads and rising memory. M_DELTA_MERGE_STATISTICS shows why.
+
+Core concepts (Main Store vs Delta Store & Delta Merge Internals):
+- Every Column Store table consists of two in-memory structures: the Main Store (highly compressed, read-optimized, immutable between merges) and the Delta Store (write-optimized, lightly compressed, designed for fast inserts, updates, and deletes).
+- Reads transparently scan both Main and Delta stores and combine results. Updates and deletes do not overwrite Main Store rows in place; instead, new row versions enter Delta and obsolete Main rows are flagged via an MVCC visibility bitvector.
+- A Delta Merge consolidates committed Delta rows into a brand-new compressed Main Store, drops deleted rows, re-optimizes dictionary and secondary compression, atomically switches table pointers so readers see the new Main Store without downtime, and creates a fresh empty Delta Store.
+- Merge types: Auto Merge (background mergedog process checks tables periodically against auto_merge_decision_func), Smart Merge (application or ETL sends a merge hint via WITH PARAMETERS ('SMART_MERGE' = 'ON'), evaluated by smart_merge_decision_func), Forced/Hard Merge (explicit MERGE DELTA OF table executed immediately without cost check), and Critical Merge (emergency merge when delta grows dangerously large).
+
+How it works (Main Store vs Delta Store & Delta Merge Internals):
+- Incoming INSERT/UPDATE/DELETE writes land in Delta1 while queries read Main1 + Delta1.
+- When a merge starts, HANA opens a new empty Delta2 for incoming writes and freezes Delta1 so writes are never blocked during the merge.
+- HANA builds a brand-new compressed Main2 from Main1 + committed rows in Delta1 (temporarily holding both Main1 and Main2 in RAM).
+- Once Main2 is complete and persisted via a delta merge savepoint/log sync, HANA atomically flips readers to Main2 + Delta2 and frees Main1 and Delta1 from memory.
+
+Deep dive: Merge types and who triggers them [topic s2_merge]
+In one line: Auto (mergedog), smart (the application asks), hard (MERGE DELTA OF), forced (ignores resource checks), critical (emergency).
+  MOTIVATION | Triggered by | Typical use
+  AUTO | mergedog and the decision formula | Normal OLTP tables
+  SMART | Application hint, checked by smart_merge_decision_func | After BW or ETL loads
+  HARD | MERGE DELTA OF table | Manual fix by a DBA
+  FORCE | MERGE DELTA OF ... WITH PARAMETERS ('FORCED_MERGE'='ON') | Bypass resource checks; use with care
+  CRITICAL | System when delta is dangerously large | Safety net
+Self-check question: A BW table has AUTO_MERGE_ON = FALSE. Bug or design?
+Self-check answer: Design. BW disables auto merge on many tables so merges do not run in the middle of a load, and sends a smart merge request when the load finishes.
+
+Deep dive: Merge memory and why partitions help [topic s2_merge]
+In one line: Old and new main coexist until the switch, so a merge needs about twice the main size of what it merges.
+This is the reason forced merges on several huge tables at once can cause an out-of-memory error: each merge holds two copies of its main. Run big manual merges one at a time, and partition very large tables so each merge has a smaller peak.
+The merge also re-sorts the dictionary and can re-evaluate compression, which is why a freshly merged table often uses less memory than before.
+Self-check question: A 120 GB table (main) is hash-partitioned into 8 partitions. What is the extra memory peak of merging one partition?
+Self-check answer: About 15 GB (120 / 8), instead of about 120 GB for the unpartitioned table, because merges run per partition.
+
+Worked example: A hot table gets slower all afternoon [topic s2_merge]
+Situation: Queries on ORDERS_ITEM are fast in the morning and three times slower by 16:00. Nothing changed in the application.
+Step 1: Compare delta to main for the table. A delta in the GB range next to a main of similar size is the smoking gun.
+  Code:
+    SELECT TABLE_NAME, PART_ID, RECORD_COUNT, RAW_RECORD_COUNT_IN_DELTA,
+      ROUND(MEMORY_SIZE_IN_MAIN/1024/1024,0)  AS MAIN_MB,
+      ROUND(MEMORY_SIZE_IN_DELTA/1024/1024,0) AS DELTA_MB
+    FROM M_CS_TABLES WHERE TABLE_NAME = 'ORDERS_ITEM';
+Step 2: Check whether merges are running and succeeding.
+  Code:
+    SELECT TOP 10 START_TIME, MOTIVATION, SUCCESS, EXECUTION_TIME, ERROR_DESCRIPTION
+    FROM M_DELTA_MERGE_STATISTICS WHERE TABLE_NAME = 'ORDERS_ITEM'
+    ORDER BY START_TIME DESC;
+Step 3: Check whether auto merge is switched off for this table.
+  Code:
+    SELECT TABLE_NAME, AUTO_MERGE_ON FROM TABLES WHERE TABLE_NAME = 'ORDERS_ITEM';
+Step 4: If merges fail for memory, fix that first. If auto merge is off by mistake, switch it back on (ALTER TABLE ... ENABLE AUTOMERGE) and run one hard merge in a quiet moment.
+Takeaway: Slow reads plus a big delta is a merge problem until proven otherwise. Find out why merges stopped instead of merging by hand every day.
+
+Verified commands (Main Store vs Delta Store & Delta Merge Internals):
+- Command: SELECT TOP 15 SCHEMA_NAME, TABLE_NAME, PART_ID, RECORD_COUNT, RAW_RECORD_COUNT_IN_DELTA, ROUND(MEMORY_SIZE_IN_MAIN/1024/1024, 1) AS MAIN_MB, ROUND(MEMORY_SIZE_IN_DELTA/1024/1024, 1) AS DELTA_MB FROM M_CS_TABLES ORDER BY MEMORY_SIZE_IN_DELTA DESC;
+  What it does: Finds column tables with the largest unmerged delta stores in memory.
+  When to use: Spotting tables where auto merge is falling behind or failing.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT TOP 20 START_TIME, SCHEMA_NAME, TABLE_NAME, TYPE, MOTIVATION, SUCCESS, EXECUTION_TIME, MERGED_DELTA_RECORDS, ERROR_DESCRIPTION FROM M_DELTA_MERGE_STATISTICS ORDER BY START_TIME DESC;
+  What it does: Displays recent delta merge executions, motivation (AUTO/SMART/HARD/FORCED), duration, and failure error messages.
+  When to use: Diagnosing failed, slow, or skipped delta merges.
+  Runs in: sql; environment: both; risk: ro
+- Command: MERGE DELTA OF "APP_SCHEMA"."SALES_FACT";
+  What it does: Executes a forced (hard) delta merge on a specific column table immediately.
+  When to use: Controlled manual remediation after confirming sufficient free RAM headroom.
+  Runs in: sql; environment: both; risk: cfg
+- Command: MERGE DELTA OF "APP_SCHEMA"."SALES_FACT" WITH PARAMETERS ('SMART_MERGE' = 'ON');
+  What it does: Sends a hint-driven smart merge request evaluated against HANA's smart_merge_decision_func.
+  When to use: End of an ETL load when you want HANA to merge only if cost thresholds justify it.
+  Runs in: sql; environment: both; risk: cfg
+- Command: SELECT FILE_NAME, LAYER_NAME, SECTION, KEY, VALUE FROM M_INIFILE_CONTENTS WHERE SECTION = 'mergedog';
+  What it does: Shows auto-merge daemon status (active) and merge decision function parameters.
+  When to use: Checking whether mergedog was accidentally disabled or custom-tuned.
+  Runs in: sql; environment: both; risk: ro
+
+Verified numbers and defaults (Main Store vs Delta Store & Delta Merge Internals):
+- Memory required during a table/partition merge: Approximately 2x the Main Store size of the table/partition being merged (Main1 + Main2 coexist briefly)
+- mergedog active default (indexserver.ini -> [mergedog]): yes (enabled by default)
+- Partitioning benefit for delta merge: Merges run at partition granularity, shrinking temporary peak RAM from whole-table size to single-partition size
+
+What goes wrong in production (Main Store vs Delta Store & Delta Merge Internals):
+- Symptom: Auto delta merges repeatedly fail on a large table and its delta store grows to tens of GB.
+  Likely cause: Insufficient free RAM headroom (merge needs space for both old Main1 and new Main2)
+  Likely cause: Table or partition reached the ~2 billion row limit
+  Likely cause: auto_merge disabled on the table or mergedog inactive
+  First check: Query M_DELTA_MERGE_STATISTICS for ERROR_DESCRIPTION, M_CS_TABLES for RECORD_COUNT and MAIN_MB, and M_SERVICE_MEMORY for headroom.
+  Fix: Free memory (or partition the table if approaching 2B rows / huge single Main) before running a controlled merge in a low-load window.
+- Symptom: Read queries on a hot transactional table slow down steadily over several hours.
+  Likely cause: Delta store accumulated millions of rows because auto_merge was turned off during an ETL load and never re-enabled
+  First check: Check TABLES.AUTO_MERGE_ON and M_CS_TABLES RAW_RECORD_COUNT_IN_DELTA.
+  Fix: Re-enable AUTO MERGE on the table and verify merge completes cleanly in M_DELTA_MERGE_STATISTICS.
+- Symptom: Out-of-memory error occurs right after an admin or job runs forced merges on several huge tables at once.
+  Likely cause: Concurrent merges simultaneously doubled Main Store memory allocation across multiple multi-GB tables
+  First check: Check M_DELTA_MERGE_STATISTICS timestamps against the OOM trace file.
+  Fix: Never trigger parallel forced merges on giant tables; serialize merges, check memory first, and partition large tables so merges run per partition.
+
+Do not (Main Store vs Delta Store & Delta Merge Internals):
+- Do not run MERGE DELTA OF blindly on a 100 GB unpartitioned table when free RAM is tight; Main1 + Main2 can trigger an immediate OOM.
+- Do not disable mergedog globally in indexserver.ini to save CPU; unmerged delta stores destroy read performance and balloon RAM.
+- Do not confuse Smart Merge (cost-evaluated hint) with Forced Merge (unconditional execution).
+
+Weak answer vs strong answer (Main Store vs Delta Store & Delta Merge Internals):
+- Question: Why does a delta merge need extra memory?
+  Weak answer: Because it has to load the whole table from disk into memory again before it can compress the new rows, and the delta stays in memory as well. So for a short time the table is in memory twice.
+  Strong answer: Because it builds a new main next to the old one and only switches when the new one is complete. For a while both exist, so the peak is about twice the main size of the table or partition being merged. Partitioning reduces that peak.
+  Why the strong one wins: The strong answer explains the mechanism and the fix.
+- Question: A table has auto merge disabled. Should you enable it?
+  Weak answer: Yes, always. Auto merge should be on for every table, otherwise the delta store grows and performance suffers. I would enable it straight away and run a hard merge to clear the backlog.
+  Strong answer: First find out who disabled it. BW and some loaders disable it on purpose and send smart merges after loads. If nobody owns that decision and the delta keeps growing, then I enable it.
+  Why the strong one wins: Changing what the application owns without asking breaks loads.
+- Question: How do you tell why a merge did not happen?
+  Weak answer: I run MERGE DELTA OF on the table myself. If it works, everything is fine and there was no real problem, and I add a daily merge job so it does not happen again.
+  Strong answer: M_DELTA_MERGE_STATISTICS shows each attempt with MOTIVATION, SUCCESS and ERROR_DESCRIPTION, and TABLES.AUTO_MERGE_ON shows whether auto merge is off. That gives the cause instead of a one-off fix.
+  Why the strong one wins: Diagnosing beats repairing the symptom.
+
+Official references (Main Store vs Delta Store & Delta Merge Internals):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s2_mvcc: MVCC, Snapshot Isolation, Transactions, Locks & MVCC Garbage Collection
+========================================================================
+
+Why interviewers ask about MVCC, Snapshot Isolation, Transactions, Locks & MVCC Garbage Collection:
+Concurrency questions separate mid-level DBAs from true SMEs. Interviewers specifically test HANA's default READ COMMITTED behavior, how MVCC prevents readers from blocking writers, and the notorious production trap of idle transactions blocking MVCC garbage collection.
+
+Key points (MVCC, Snapshot Isolation, Transactions, Locks & MVCC Garbage Collection):
+- Readers never block writers and writers never block readers: each reader sees a snapshot of committed versions.
+- READ COMMITTED (default) gives each statement a fresh snapshot; REPEATABLE READ pins one snapshot for the whole transaction.
+- Writers still lock rows. Two writers on the same row queue, and a deadlock rolls one back.
+- One forgotten open transaction pins the oldest snapshot and stops version cleanup for the whole database.
+- CANCEL SESSION stops a running statement; an idle session holding a transaction needs DISCONNECT.
+
+Core concepts (MVCC, Snapshot Isolation, Transactions, Locks & MVCC Garbage Collection):
+- Multi-Version Concurrency Control (MVCC) keeps multiple timestamped versions of modified rows so readers see a consistent snapshot without taking read locks, and writers do not block readers (and readers do not block writers).
+- SAP HANA supports three SQL isolation levels: READ COMMITTED (the default; each SQL statement sees its own fresh consistent snapshot of committed data), REPEATABLE READ (transaction-level snapshot isolation; the entire transaction sees data committed as of the transaction's first query), and SERIALIZABLE (strictest isolation). READ UNCOMMITTED is not supported.
+- Writers still take exclusive locks on modified rows (Record Locks) and shared/exclusive locks on metadata or tables (Object Locks) so two transactions cannot overwrite the same row simultaneously. Deadlocks are detected automatically and one victim transaction is rolled back.
+- MVCC Garbage Collection (GC) cleans up obsolete row versions once no active transaction needs an older snapshot timestamp. If a single idle or long-running session holds an open read snapshot (especially in REPEATABLE READ or with an uncommitted open cursor), MVCC GC stalls for the entire database, causing version counts and RAM usage to climb steadily until the blocker ends.
+
+How it works (MVCC, Snapshot Isolation, Transactions, Locks & MVCC Garbage Collection):
+- Transaction starts -> under READ COMMITTED, each statement receives a read snapshot timestamp; under REPEATABLE READ, the transaction pins one snapshot timestamp until COMMIT or ROLLBACK.
+- Two sessions updating the same row serialize via an exclusive record lock; the second session enters Lock Wait (visible in M_BLOCKED_TRANSACTIONS and M_RECORD_LOCKS) until the holder commits, rolls back, or hits lock_wait_timeout.
+- MVCC Garbage Collector compares old row version timestamps against the oldest active MIN_MVCC_SNAPSHOT_TIMESTAMP across all open transactions.
+- If an idle session pins MIN_MVCC_SNAPSHOT_TIMESTAMP for hours, old versions accumulate in memory (especially Row Store versions and Column Store undo/delta versions) until that session commits, rolls back, or is canceled.
+
+Deep dive: Snapshots on a timeline [topic s2_mvcc]
+In one line: Each committed version carries a commit timestamp; a reader sees the newest version committed before its snapshot.
+Old versions must stay in memory as long as any snapshot might need them. That is the price of never blocking readers, and it is why long transactions cost memory.
+Table: Row PRICE for one product
+  Time | Event | READ COMMITTED reader sees | REPEATABLE READ reader sees
+  10:00 | Reader's first SELECT | 100 | 100 (snapshot pinned)
+  10:01 | Writer updates to 120 and commits | - | -
+  10:02 | Reader's second SELECT | 120 | 100
+  10:03 | Reader commits | - | Snapshot released
+Self-check question: In REPEATABLE READ, transaction A reads a price at 10:00. B updates and commits it at 10:01. A reads it again at 10:02. Which price does A see?
+Self-check answer: The old one. A's snapshot is pinned at its first read. In READ COMMITTED, the second statement would see B's new price.
+
+Deep dive: The garbage collection blocker [topic s2_mvcc]
+In one line: Version cleanup can only remove versions older than the oldest active snapshot. One old snapshot holds back everything.
+Typical culprits are a reporting tool left open mid-transaction, an application that forgets to commit after a SELECT under REPEATABLE READ, or a huge export cursor. The fix is to end that transaction: ask the owner, or disconnect the session, which rolls back its open work.
+After it ends, the garbage collector catches up and memory falls without any restart. Restarting the database for this is the wrong answer.
+  Code:
+    SELECT TOP 5 T.CONNECTION_ID, C.USER_NAME, C.CLIENT_HOST, C.CONNECTION_STATUS,
+      T.START_TIME, T.MIN_MVCC_SNAPSHOT_TIMESTAMP
+    FROM M_TRANSACTIONS T JOIN M_CONNECTIONS C ON T.CONNECTION_ID = C.CONNECTION_ID
+    WHERE T.MIN_MVCC_SNAPSHOT_TIMESTAMP > 0
+    ORDER BY T.MIN_MVCC_SNAPSHOT_TIMESTAMP ASC;
+Self-check question: Memory has climbed for 18 hours, no table grew, and the version count alert is firing. What do you look for?
+Self-check answer: The transaction with the oldest MIN_MVCC_SNAPSHOT_TIMESTAMP in M_TRANSACTIONS, usually an idle session that never committed, or a long cursor in REPEATABLE READ.
+
+Deep dive: Locks still exist: what MVCC does not solve [topic s2_mvcc]
+In one line: Two writers on the same row still queue on an exclusive record lock. DDL takes table-level locks.
+Deadlocks are detected automatically and one transaction is rolled back with an error. Lock waits that are not deadlocks wait until the holder ends or lock_wait_timeout is reached; check the configured value rather than assuming it.
+  Lock | Taken by | Seen in
+  Record lock (exclusive) | UPDATE, DELETE, SELECT FOR UPDATE | M_RECORD_LOCKS, M_BLOCKED_TRANSACTIONS
+  Table lock | DDL, LOCK TABLE, some bulk operations | M_TABLE_LOCKS
+  Metadata lock | DDL against objects in use | M_BLOCKED_TRANSACTIONS (LOCK_TYPE)
+Self-check question: Fifty threads wait on one table. The lock owner's connection is IDLE. Will CANCEL SESSION release the lock?
+Self-check answer: No. There is no running statement to cancel, and the lock belongs to the open transaction. DISCONNECT SESSION ends the connection and rolls the transaction back, which releases the lock.
+
+Worked example: Fifty sessions stuck on a posting table [topic s2_mvcc]
+Situation: Month-end postings hang. Users see spinning screens. You are on the bridge call.
+Step 1: Find who blocks whom.
+  Code:
+    SELECT BLOCKED_CONNECTION_ID, LOCK_OWNER_CONNECTION_ID, LOCK_TYPE, LOCK_MODE,
+      WAITING_OBJECT_NAME, BLOCKED_TIME
+    FROM M_BLOCKED_TRANSACTIONS ORDER BY BLOCKED_TIME;
+Step 2: Look at the owner. Is it running a statement or sitting idle?
+  Code:
+    SELECT CONNECTION_ID, USER_NAME, CLIENT_HOST, CLIENT_PID, CONNECTION_STATUS, LAST_ACTION
+    FROM M_CONNECTIONS WHERE CONNECTION_ID = <owner_id>;
+Step 3: If it is running a long statement, ask the owner and consider CANCEL SESSION. If it is idle with an open transaction, CANCEL will do nothing.
+Step 4: With the application owner's agreement, DISCONNECT the owner. Its open transaction rolls back, the lock is released and the queue drains. Record the user, host and program for the root-cause fix.
+  Code:
+    ALTER SYSTEM DISCONNECT SESSION '<owner_id>';
+  Owner state | Right action
+  RUNNING a statement | CANCEL SESSION (after agreement)
+  IDLE with open transaction | DISCONNECT SESSION (rolls back)
+  Waiting itself | Follow the chain to the head blocker
+Takeaway: Find the head of the chain, check what it is doing, and pick CANCEL or DISCONNECT on purpose.
+
+Verified commands (MVCC, Snapshot Isolation, Transactions, Locks & MVCC Garbage Collection):
+- Command: SELECT BLOCKED_CONNECTION_ID, BLOCKED_TRANSACTION_ID, LOCK_OWNER_CONNECTION_ID, LOCK_OWNER_TRANSACTION_ID, LOCK_TYPE, LOCK_MODE, WAITING_SCHEMA_NAME, WAITING_OBJECT_NAME, BLOCKED_TIME FROM M_BLOCKED_TRANSACTIONS;
+  What it does: Shows currently blocked transactions, who holds the blocking lock, lock type/mode, and affected table.
+  When to use: First query when users report hanging transactions or lock-wait timeouts.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT HOST, PORT, NAME, VALUE FROM M_MVCC_OVERVIEW;
+  What it does: Displays MVCC health counters including version counts and oldest active read timestamp.
+  When to use: Checking whether blocked MVCC garbage collection is driving unexplained RAM growth.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT TOP 15 CONNECTION_ID, TRANSACTION_ID, UPDATE_TRANSACTION_ID, START_TIME, MIN_MVCC_SNAPSHOT_TIMESTAMP, TRANSACTION_STATUS FROM M_TRANSACTIONS WHERE MIN_MVCC_SNAPSHOT_TIMESTAMP > 0 ORDER BY START_TIME ASC;
+  What it does: Finds the oldest open transactions holding an MVCC snapshot timestamp.
+  When to use: Pinpointing the exact session blocking MVCC garbage collection.
+  Runs in: sql; environment: both; risk: ro
+- Command: ALTER SYSTEM CANCEL SESSION '<CONNECTION_ID>';
+  What it does: Cancels the currently running statement on a specific session without killing the whole instance.
+  When to use: Stopping a runaway query safely after confirming with the owning team.
+  Runs in: sql; environment: both; risk: cfg
+- Command: ALTER SYSTEM DISCONNECT SESSION '<CONNECTION_ID>';
+  What it does: Terminates an idle or hung client session and rolls back its open transaction.
+  When to use: Clearing an abandoned idle session holding a blocking lock or pinning MVCC GC after stakeholder sign-off.
+  Runs in: sql; environment: both; risk: destructive
+
+Verified numbers and defaults (MVCC, Snapshot Isolation, Transactions, Locks & MVCC Garbage Collection):
+- Default SQL isolation level in SAP HANA: READ COMMITTED
+- Supported isolation levels: READ COMMITTED, REPEATABLE READ, SERIALIZABLE (no READ UNCOMMITTED)
+- Default lock_wait_timeout (indexserver.ini -> [transaction]): 1,800,000 ms (30 minutes) in indexserver.ini [transaction]; clients can override per session
+
+What goes wrong in production (MVCC, Snapshot Isolation, Transactions, Locks & MVCC Garbage Collection):
+- Symptom: Memory climbs steadily for 18 hours with no matching table growth; alert fires for high MVCC version count.
+  Likely cause: An open developer SQL console or reporting tool left an uncommitted transaction or cursor open with an old snapshot timestamp
+  First check: Query M_MVCC_OVERVIEW and M_TRANSACTIONS ordered by START_TIME ASC, then join CONNECTION_ID with M_CONNECTIONS to see the user and client app.
+  Fix: Contact the session owner to commit/close it, or run ALTER SYSTEM DISCONNECT SESSION '<ID>' with approval; verify version count drops afterward.
+- Symptom: Dozens of application threads pile up in LockWait state on one financial posting table.
+  Likely cause: A single long-running batch job or open UI session updated rows without committing, holding exclusive record locks
+  Likely cause: DDL change attempted during peak load taking an exclusive object lock
+  First check: Query M_BLOCKED_TRANSACTIONS to find the root LOCK_OWNER_CONNECTION_ID (the blocker that is not itself blocked), then check M_CONNECTIONS and M_SERVICE_THREADS.
+  Fix: Coordinate with the application team to let the root blocker finish or disconnect it if hung; verify lock queue drains.
+- Symptom: Application throws 'transaction rolled back by lock wait timeout' errors.
+  Likely cause: lock_wait_timeout (default often 30 minutes / 1,800,000 ms, varies by app) exceeded while waiting on an uncommitted update
+  First check: Inspect M_BLOCKED_TRANSACTIONS and trace files for the lock-owner session and SQL.
+  Fix: Reduce transaction scope and commit frequency in the offending batch job rather than blindly raising lock_wait_timeout.
+
+Do not (MVCC, Snapshot Isolation, Transactions, Locks & MVCC Garbage Collection):
+- Do not disconnect a random session in M_BLOCKED_TRANSACTIONS; always trace the blocking chain up to the single root blocker.
+- Do not kill an active massive write transaction blindly without considering rollback time and application retry safety.
+- Do not tell an interviewer that readers block writers in SAP HANA; MVCC prevents reader-writer blocking.
+
+Weak answer vs strong answer (MVCC, Snapshot Isolation, Transactions, Locks & MVCC Garbage Collection):
+- Question: Do readers block writers in HANA?
+  Weak answer: Yes. A long report puts read locks on the rows it scans, so updates on those rows wait until the report finishes. That is why reports should run at night, away from OLTP.
+  Strong answer: No. Readers take no row locks; they read a snapshot of committed versions. Writers block only other writers on the same rows. The cost is that old versions stay in memory while any snapshot needs them.
+  Why the strong one wins: The strong answer adds the cost, which most candidates miss.
+- Question: Memory grows for hours and version counts are high. What is your first step?
+  Weak answer: Restart the indexserver during the next window, which clears the old versions and brings memory back to normal. Then lower the garbage collection interval so it cannot happen again.
+  Strong answer: Find the transaction holding the oldest MIN_MVCC_SNAPSHOT_TIMESTAMP in M_TRANSACTIONS, identify its user and application, and end it. Garbage collection then catches up without a restart.
+  Why the strong one wins: Restarting hides the cause and takes an outage.
+- Question: What is the difference between CANCEL SESSION and DISCONNECT SESSION?
+  Weak answer: They do the same thing. CANCEL is just the newer syntax for DISCONNECT, so I always use CANCEL to end any problem session. It stops the statement, ends the connection and releases all of its locks.
+  Strong answer: CANCEL stops the statement that is running and leaves the connection and its transaction. DISCONNECT ends the connection and rolls back its open transaction. An idle session holding locks needs DISCONNECT.
+  Why the strong one wins: Picking the wrong one leaves the lock in place.
+
+Official references (MVCC, Snapshot Isolation, Transactions, Locks & MVCC Garbage Collection):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s2_load_part: Table Preload / Load / Unload, Partitioning Basics & the 2-Billion-Row Limit
+========================================================================
+
+Why interviewers ask about Table Preload / Load / Unload, Partitioning Basics & the 2-Billion-Row Limit:
+Every high-volume HANA shop eventually hits either heavy column unloads or the hard 2-billion-row limit per table/partition. Interviewers test whether you know how lazy loading works, how to pick a partitioning strategy, and why partitioning directly improves delta merges and scale-out.
+
+Key points (Table Preload / Load / Unload, Partitioning Basics & the 2-Billion-Row Limit):
+- Column tables load per column on first use; LOADED in M_CS_TABLES shows NO, PARTIALLY or FULL.
+- A table or partition holds at most 2,147,483,647 rows. Plan partitioning long before that.
+- HASH spreads rows evenly; RANGE groups by value (usually dates) for pruning and ageing; multi-level combines both.
+- With a primary key, HASH and RANGE partition columns must be part of the key.
+- Partitioning helps through pruning, parallelism and smaller merges. It is not a free speed-up.
+
+Core concepts (Table Preload / Load / Unload, Partitioning Basics & the 2-Billion-Row Limit):
+- Column Store tables load lazily on demand (column by column) when queried. You can inspect load state in M_CS_TABLES (LOADED = NO, PARTIALLY, or FULL), manually force a table into RAM (LOAD), evict it to free memory (UNLOAD), or mark tables/columns with a PRELOAD flag so they load automatically on startup.
+- Under memory pressure, HANA automatically evicts least-recently-used (LRU) column store tables or columns from RAM to disk and logs each event in M_CS_UNLOADS. Occasional unloads of cold tables are benign; frequent unloads of hot tables indicate memory starvation and cause severe reload latency.
+- A single SAP HANA column-store table or partition has a hard architectural limit of roughly 2 billion rows (2^31 - 1 = 2,147,483,647). Exceeding it causes INSERTs and delta merges to fail with a row-limit error.
+- Partitioning splits one logical column table horizontally into smaller physical partitions using HASH (even distribution by high-cardinality key, ideal for parallelism and scale-out), RANGE (by date/period/year, ideal for lifecycle archiving and NSE warm tiering), ROUNDROBIN (balanced spread without a primary-key constraint), or Multi-Level partitioning (e.g., HASH on level 1 + RANGE on level 2).
+
+How it works (Table Preload / Load / Unload, Partitioning Basics & the 2-Billion-Row Limit):
+- Monitor table row counts against the 2-billion-row limit in M_CS_TABLES (watch any unpartitioned table or single partition crossing ~1.2-1.5 billion rows to act well ahead of the wall).
+- Choose partition scheme based on access pattern: HASH for uniform parallel execution and scale-out joins; RANGE (by fiscal period/date) to prune scans and move older partitions to NSE page-loadable storage; Multi-Level HASH-RANGE to combine both.
+- Key rule: for HASH or RANGE partitioning on a table with a Primary Key, all partition columns must be part of the Primary Key (ROUNDROBIN requires no primary key).
+- Because delta merges run per partition rather than across the whole table, partitioning a 1.5-billion-row table into 8 partitions cuts temporary delta-merge peak RAM dramatically.
+
+Deep dive: Choosing a partition scheme [topic s2_load_part]
+In one line: Pick the scheme from how the table is queried and aged, not from its size alone.
+Partition pruning only works when the query filters on the partition column with a value the optimizer can use. A RANGE table queried by customer number gains nothing from its date ranges.
+Too many partitions cost too: each has its own dictionaries and metadata, and queries that cannot prune must touch all of them. SAP's partitioning FAQ (SAP Note 2044468) is the reference for sizing partitions.
+  Scheme | Good for | Watch out
+  HASH (key) | Even spread, parallel scans, scale-out | No pruning on date filters
+  RANGE (date) | Pruning, ageing, NSE tiering | Uneven partitions; need a catch-all OTHERS partition
+  ROUNDROBIN | Even spread without a primary key | No pruning at all
+  HASH-RANGE (multi-level) | Big tables needing both | More partitions to manage
+Self-check question: Almost every query on SALES_HIST filters on POSTING_DATE, and old years are rarely read. Which scheme?
+Self-check answer: RANGE on POSTING_DATE (often by year or month). Queries prune to the partitions they need, and old partitions can move to NSE warm storage.
+
+Deep dive: The 2-billion-row wall [topic s2_load_part]
+In one line: Row positions are 32-bit, so a table or partition stops at 2^31 - 1 rows. Inserts and merges fail when it is reached.
+Repartitioning rewrites the table and needs memory and time roughly in proportion to its size, so it belongs in a planned window. Monitoring RECORD_COUNT for unpartitioned tables and single partitions, with an alert well before the limit, turns this from an outage into a routine change.
+  Code:
+    SELECT SCHEMA_NAME, TABLE_NAME, PART_ID, RECORD_COUNT,
+      ROUND(100 * RECORD_COUNT / 2147483647, 1) AS PCT_OF_LIMIT
+    FROM M_CS_TABLES WHERE RECORD_COUNT > 1000000000
+    ORDER BY RECORD_COUNT DESC;
+Self-check question: A table has 1.2 billion rows and grows by 4 million a day. How long until it hits the limit?
+Self-check answer: (2,147 - 1,200) million / 4 million per day = about 237 days. Repartitioning a table that large takes planning, so act now, not at day 230.
+
+Deep dive: LOAD, UNLOAD and PRELOAD in practice [topic s2_load_part]
+In one line: LOAD warms a table now, UNLOAD frees it now, PRELOAD warms it at every startup. All three cost something.
+  Command | Effect | Use when
+  LOAD table ALL | Loads all columns now | Warming before a known peak
+  UNLOAD table | Evicts from memory now | Freeing a cold table quickly
+  ALTER TABLE ... PRELOAD ALL | Loads at every startup | Latency-critical tables only
+  ALTER TABLE ... UNLOAD PRIORITY n | Changes eviction order under pressure | Protecting or sacrificing tables
+Self-check question: Someone runs UNLOAD on a hot lookup table to free memory. What happens next?
+Self-check answer: The next query that touches it loads the columns back from disk, so users pay the load time and the memory comes back anyway. UNLOAD only helps for tables that are truly cold.
+
+Worked example: Design partitions for a growing fact table [topic s2_load_part]
+Situation: FACT_ORDERS has 1.4 billion rows, grows 3 million a day, is queried by ORDER_DATE for recent months and by ORDER_ID for single orders. The primary key is (ORDER_ID, ORDER_DATE).
+Step 1: Time to the wall: (2,147 - 1,400) / 3 = about 249 days. Partitioning is needed this quarter.
+Step 2: Queries filter by date for reporting and by ID for lookups. Both columns are in the primary key, so both are allowed as partition columns.
+Step 3: A two-level scheme fits: HASH on ORDER_ID first (spread, parallelism), RANGE on ORDER_DATE by year second (pruning, ageing old years to NSE).
+Step 4: Plan the change in a window with enough free memory, and test it on a copy first.
+  Code:
+    ALTER TABLE FACT_ORDERS PARTITION BY
+      HASH (ORDER_ID) PARTITIONS 4,
+      RANGE (ORDER_DATE)
+       (PARTITION '2023-01-01' <= VALUES < '2024-01-01',
+        PARTITION '2024-01-01' <= VALUES < '2025-01-01',
+        PARTITION '2025-01-01' <= VALUES < '2026-01-01',
+        PARTITION OTHERS);
+  Choice | Reason
+  HASH 4 on ORDER_ID | Even spread; each partition well under 2 billion rows
+  RANGE by year on ORDER_DATE | Date queries prune; old years can go to NSE
+  PARTITION OTHERS | New dates never fail to insert
+Takeaway: Derive the design from growth, query patterns and the primary key. Each choice should have a reason you can say out loud.
+
+Verified commands (Table Preload / Load / Unload, Partitioning Basics & the 2-Billion-Row Limit):
+- Command: SELECT TOP 15 SCHEMA_NAME, TABLE_NAME, PART_ID, RECORD_COUNT, LOADED, ROUND(MEMORY_SIZE_IN_TOTAL/1024/1024, 1) AS MEM_MB FROM M_CS_TABLES ORDER BY RECORD_COUNT DESC;
+  What it does: Identifies tables or partitions approaching the 2-billion-row limit and displays their current memory load state.
+  When to use: Proactive capacity checks or diagnosing row-limit insert/merge errors.
+  Runs in: sql; environment: both; risk: ro
+- Command: SELECT TOP 20 UNLOAD_TIME, SCHEMA_NAME, TABLE_NAME, COLUMN_NAME, REASON FROM M_CS_UNLOADS ORDER BY UNLOAD_TIME DESC;
+  What it does: Shows recent column-store unloads and whether each was triggered by LOW MEMORY or explicit UNLOAD.
+  When to use: Investigating morning slowness or suspected memory pressure.
+  Runs in: sql; environment: both; risk: ro
+- Command: UNLOAD "APP_SCHEMA"."OLD_STAGING";
+  What it does: Manually unloads a cold column-store table from RAM to free memory immediately (data stays safe on disk).
+  When to use: Controlled emergency relief to free RAM from a known cold staging table.
+  Runs in: sql; environment: both; risk: cfg
+- Command: LOAD "APP_SCHEMA"."HOT_LOOKUP" ALL;
+  What it does: Explicitly loads all columns of a column-store table into RAM.
+  When to use: Warming a critical lookup table after maintenance when memory headroom is confirmed.
+  Runs in: sql; environment: both; risk: cfg
+- Command: ALTER TABLE "APP_SCHEMA"."FACT_ORDERS" PARTITION BY HASH (ORDER_ID) PARTITIONS 8;
+  What it does: Repartitions a column table into 8 hash partitions. Without the ONLINE keyword the table is locked for the whole run; append ONLINE to keep it writable (needs extra memory).
+  When to use: Splitting a fast-growing table before it approaches 2 billion rows, executed in a planned change window.
+  Runs in: sql; environment: both; risk: cfg
+
+Verified numbers and defaults (Table Preload / Load / Unload, Partitioning Basics & the 2-Billion-Row Limit):
+- Hard row limit per single column table or partition: 2,147,483,647 (~2 billion rows)
+- Proactive partitioning warning threshold: Common practice: plan partitioning well before 1.5 billion rows (often around 500M-1B depending on growth)
+- Max partitions per table: 16,000 (hard limit); practical designs stay far lower to avoid overhead
+
+What goes wrong in production (Table Preload / Load / Unload, Partitioning Basics & the 2-Billion-Row Limit):
+- Symptom: Inserts or delta merges suddenly fail on a massive fact table with 'cannot insert more than 2147483647 rows'.
+  Likely cause: Unpartitioned table or a single hot range partition reached the hard 2-billion-row architectural ceiling
+  First check: Query M_CS_TABLES for RECORD_COUNT per PART_ID on the failing table.
+  Fix: Partition the table (or split the hot partition) during an urgent controlled window with enough RAM headroom, or archive old rows if permitted.
+- Symptom: First queries every morning take 10x longer, then repeat queries run fast.
+  Likely cause: Overnight batch jobs caused LOW MEMORY pressure that evicted hot tables into M_CS_UNLOADS, forcing lazy reloads at 9 AM
+  First check: Query M_CS_UNLOADS filtered by REASON = 'LOW MEMORY' over the past 24 hours.
+  Fix: Address the overnight RAM consumer via workload classes, NSE on warm history partitions, or memory sizing rather than blindly preloading everything.
+- Symptom: ALTER TABLE ... PARTITION BY RANGE fails with a constraint error.
+  Likely cause: Chosen range partition column is not part of the table's Primary Key
+  Likely cause: Too many partitions attempted (exceeding practical limits or memory)
+  First check: Check table primary key columns in CONSTRAINTS / INDEX_COLUMNS.
+  Fix: Select a partition key included in the Primary Key (or coordinate schema/PK design with the application team).
+
+Do not (Table Preload / Load / Unload, Partitioning Basics & the 2-Billion-Row Limit):
+- Do not wait until a table hits 1.95 billion rows to partition it; repartitioning itself needs significant working RAM and time.
+- Do not over-partition a small table into hundreds of tiny partitions; excessive partitions add query planning overhead and memory metadata bloat.
+- Do not run UNLOAD on an actively queried hot production table; HANA will immediately reload it on the next query, causing severe I/O and latency thrashing.
+
+Weak answer vs strong answer (Table Preload / Load / Unload, Partitioning Basics & the 2-Billion-Row Limit):
+- Question: Does partitioning make queries faster?
+  Weak answer: Yes. Splitting a big table into smaller pieces always makes queries faster, because each piece is smaller to scan and HANA scans all partitions in parallel. More partitions means more speed.
+  Strong answer: Only when queries can prune to fewer partitions or benefit from parallelism. A query that cannot prune touches every partition, and too many partitions add overhead. Its other big benefits are smaller merges and staying under the 2-billion-row limit.
+  Why the strong one wins: Naming when it does not help is what separates seniors.
+- Question: What happens at 2,147,483,647 rows, and how do you avoid it?
+  Weak answer: HANA automatically creates a new partition when a table gets close to the limit, so there is nothing to plan for. You may see a short pause on inserts while it splits.
+  Strong answer: Inserts and merges into that table or partition fail. I monitor RECORD_COUNT with an alert well below the limit, project the date from the growth rate, and repartition in a planned window.
+  Why the strong one wins: HANA does not repartition automatically on-prem; the weak answer is a dangerous assumption.
+- Question: Why can't I RANGE-partition by POSTING_DATE on a table whose primary key is DOC_ID?
+  Weak answer: Because RANGE partitioning only works on numeric columns, so dates have to be converted to numbers first, for example YYYYMMDD in an extra column, and then partitioned on that.
+  Strong answer: For HASH and RANGE on a table with a primary key, the partition columns must be part of the key, so HANA can enforce uniqueness per partition. You either extend the key, or use another scheme.
+  Why the strong one wins: The key rule is a classic hands-on question.
+
+Official references (Table Preload / Load / Unload, Partitioning Basics & the 2-Billion-Row Limit):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+

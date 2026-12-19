@@ -1,0 +1,285 @@
+SAP HANA DBA INTERVIEW QUESTION BANK - STAGE 1: Foundations
+Covers: Architecture, Processes, MDC & Tools
+Why this stage matters: Core SAP HANA vocabulary, column vs row storage, process roles, multitenant isolation, and operational entry commands.
+Source: Godawari's HANA Mastery Studio, https://sensairaka.github.io/Godawaris-Learning-Hub/
+Each question has a model answer and MUST-SAY POINTS. When grading, check the candidate's answer against the must-say points of that exact question id.
+
+========================================================================
+INTERVIEW QUESTIONS for topic s1_arch: HANA Architecture, In-Memory Computing, Column vs Row Store & Compression
+========================================================================
+
+Interview question iq_s1_1 | level L1 (fundamentals) | topic s1_arch
+Question: If SAP HANA is an in-memory database, what happens to committed data if the server loses power?
+Model answer: Committed data is not lost on a power outage because SAP HANA has a full disk-based persistence layer. Every transaction commit is written synchronously to the redo log volume on disk before the commit is acknowledged to the client. Periodically, every five minutes by default, a savepoint flushes modified data pages from memory to the data volumes. When the server restarts after power loss, HANA reloads the last consistent savepoint from the data volumes and replays all committed redo log entries recorded after that savepoint. Any uncommitted transactions in flight at the time of failure are rolled back, preserving full ACID durability.
+MUST-SAY POINTS for iq_s1_1 (grade the candidate against these):
+  * disk persistence layer
+  * redo log written synchronously on commit
+  * savepoint flushes modified pages to data volumes
+  * crash recovery replays redo log after last savepoint
+  * uncommitted work rolled back
+Follow-up question: Do all column tables load back into RAM before SQL opens?
+Follow-up answer: No. Row-store tables load completely at startup, whereas column-store tables load lazily on demand column by column unless explicitly marked PRELOAD.
+Trap to listen for (an answer that fails): Claiming RAM is battery-backed or that transactions committed since the last savepoint are lost.
+
+Interview question iq_s1_2 | level L1 (fundamentals) | topic s1_arch
+Question: Explain Column Store versus Row Store in SAP HANA and when you would use each.
+Model answer: In SAP HANA, Column Store is the default and stores all values of a single column contiguously in memory. That layout lets analytical queries read only the columns they need, improves CPU cache efficiency, and enables high compression via dictionary encoding and secondary compression. Row Store keeps all fields of a single record contiguous in memory and loads completely into RAM when the database starts. Because Row Store does not compress well and slows down startup when large, it is reserved for small tables accessed mainly by full-row primary-key lookups, such as internal catalog metadata. Almost all business and analytical tables belong in Column Store.
+MUST-SAY POINTS for iq_s1_2 (grade the candidate against these):
+  * column store is default
+  * contiguous column layout
+  * dictionary encoding compression
+  * row store loads fully at startup
+  * row store only for small full-row lookup tables
+Follow-up question: Why is SELECT * particularly costly on a wide column table?
+Follow-up answer: It forces HANA to load and stitch together every column in the table, losing columnar projection savings and inflating memory and CPU usage.
+Trap to listen for (an answer that fails): Saying Row Store should be used for all OLTP tables in HANA.
+
+Interview question iq_s1_3 | level L2 (operations) | topic s1_arch
+Question: How does dictionary encoding work in SAP HANA, and how do you check whether a column table is compressing well?
+Model answer: Dictionary encoding separates each column into two structures in memory: a sorted dictionary containing every distinct value once, and an attribute vector storing compact integer value IDs instead of repeating raw strings or numbers. Because enterprise tables repeat values like company codes, dates, and statuses millions of times, replacing them with small integers dramatically reduces RAM usage and speeds up vectorized scans. During delta merges and optimization, HANA can layer secondary compression such as prefix, run-length, or sparse encoding on top of the integer vector. To verify compression health, I query M_CS_TABLES for total main and delta memory, and then inspect M_CS_ALL_COLUMNS for per-column COMPRESSION_TYPE and memory size. That immediately highlights bloated high-cardinality columns or an unmerged delta store.
+MUST-SAY POINTS for iq_s1_3 (grade the candidate against these):
+  * sorted dictionary of distinct values
+  * attribute vector of compact integer IDs
+  * secondary compression on top
+  * M_CS_TABLES
+  * M_CS_ALL_COLUMNS and COMPRESSION_TYPE
+Follow-up question: What kind of column compresses poorly with dictionary encoding?
+Follow-up answer: High-cardinality unique columns such as GUIDs, microsecond timestamps, or free-text fields where nearly every row is distinct.
+Trap to listen for (an answer that fails): Describing compression as generic zip or file-level disk compression.
+
+Interview question iq_s1_4 | level L3 (senior / scenario) | topic s1_arch
+Question: After a planned host reboot, users complain that morning reports are slow for an hour and ask you to enable PRELOAD on every table. What do you do first?
+Model answer: First, I triage the scope: identify which specific reports are slow, how many users are affected, and whether performance normalizes after the first run. Before changing any table flags, I preserve evidence and diagnose cheaply using M_CS_LOADS, M_CS_UNLOADS, and M_EXPENSIVE_STATEMENTS to confirm lazy column loading is truly the cause rather than a plan regression or storage bottleneck. I then explain the trade-off to stakeholders: forcing full PRELOAD on all tables lengthens restart downtime and can push RAM straight into eviction pressure if table data approaches the allocation limit. As the least destructive fix, I check memory headroom in M_SERVICE_MEMORY and apply targeted PRELOAD only on the small set of latency-critical hot tables or columns, tested in non-prod first under change control. After the next planned restart, I verify morning report latency and startup time, then document a governed preload policy so flags do not sprawl.
+MUST-SAY POINTS for iq_s1_4 (grade the candidate against these):
+  * triage affected reports and scope
+  * diagnose with M_CS_LOADS / M_CS_UNLOADS first
+  * trade-off: longer startup RTO and memory pressure
+  * check headroom in M_SERVICE_MEMORY
+  * selective preload on hot tables only under change control
+Follow-up question: How does the 50% sizing rule affect that decision?
+Follow-up answer: If static table data already nears or exceeds half the allocation limit, preloading everything starves working memory and triggers immediate LRU unloads.
+Trap to listen for (an answer that fails): Enabling global PRELOAD on all tables without measuring memory headroom or startup time impact.
+
+========================================================================
+INTERVIEW QUESTIONS for topic s1_proc: Core HANA Processes & Network Ports
+========================================================================
+
+Interview question iq_s1_5 | level L1 (fundamentals) | topic s1_proc
+Question: Walk through the main OS processes in an on-prem SAP HANA instance and what each one does.
+Model answer: At the Linux level, hdbdaemon is the master watchdog that starts, monitors, and restarts the other HANA services according to daemon.ini. The hdbnameserver manages system topology, tracks where tables and partitions reside, and handles SQL connections for SYSTEMDB. Each tenant database runs its own hdbindexserver, which is the core data engine holding column and row data in RAM and executing SQL statements. Supporting services include hdbcompileserver for compiling stored procedures and calculation models, hdbpreprocessor for text analysis and search preprocessing, and hdbwebdispatcher for HTTP and HTTPS routing. Depending on the landscape, classic xsengine or XS Advanced runtime services may also be present.
+MUST-SAY POINTS for iq_s1_5 (grade the candidate against these):
+  * hdbdaemon watchdog
+  * hdbnameserver topology and SYSTEMDB
+  * hdbindexserver tenant data and SQL
+  * hdbcompileserver compilation
+  * hdbpreprocessor or hdbwebdispatcher
+Follow-up question: Which process executes queries when a user connects to tenant PRD?
+Follow-up answer: The hdbindexserver belonging to tenant PRD.
+Trap to listen for (an answer that fails): Saying hdbnameserver executes tenant SQL queries or mixing up daemon with nameserver.
+
+Interview question iq_s1_6 | level L1 (fundamentals) | topic s1_proc
+Question: How do SQL port numbers work on an on-prem SAP HANA instance versus SAP HANA Cloud?
+Model answer: On-prem SAP HANA ports are derived from the two-digit instance number NN. SYSTEMDB always listens for SQL connections on port 3<NN>13, which means port 30013 for instance 00 or 30213 for instance 02. Tenant databases receive dynamic SQL ports, typically starting at 3<NN>15 for the first tenant and moving to 3<NN>41 and above for additional tenants. Because tenant port assignment depends on creation order and configuration, I never guess a tenant port and always verify SQL_PORT in M_SERVICES. In SAP HANA Cloud, internal instance numbering is abstracted away and clients connect over encrypted TLS on standard port 443.
+MUST-SAY POINTS for iq_s1_6 (grade the candidate against these):
+  * SYSTEMDB port 3<NN>13
+  * tenant ports dynamic starting typically 3<NN>15
+  * verify exact port in M_SERVICES
+  * HANA Cloud uses TLS port 443
+Follow-up question: How can clients connect to a tenant without hardcoding its dynamic port?
+Follow-up answer: Modern HANA clients can connect via the SYSTEMDB port with the databaseName parameter so HANA redirects to the tenant SQL port, provided firewalls permit the target port.
+Trap to listen for (an answer that fails): Assuming every tenant always listens on port 30015 regardless of instance number or tenant count.
+
+Interview question iq_s1_7 | level L2 (operations) | topic s1_proc
+Question: How do you check whether a HANA indexserver silently crashed and restarted overnight?
+Model answer: Because hdbdaemon automatically restarts a crashed hdbindexserver, a morning check showing all services GREEN does not mean the night was clean. First, I query M_SERVICE_STATISTICS or M_SERVICES and check the START_TIME column to see if any service has a recent restart timestamp. On the Linux host as <sid>adm, I also run sapcontrol -nr <NN> -function GetProcessList to compare elapsed uptime across processes, since a restarted indexserver will show a much shorter elapsed time than hdbdaemon. Next, I navigate to cdtrace and look for crashdump, rtedump, or oom trace files matching that timestamp. Combining M_SERVICE_STATISTICS with the trace directory gives an indisputable timeline.
+MUST-SAY POINTS for iq_s1_7 (grade the candidate against these):
+  * hdbdaemon auto-restarts crashed services
+  * check START_TIME in M_SERVICE_STATISTICS
+  * compare elapsed uptime in sapcontrol GetProcessList
+  * inspect cdtrace for crashdump or oom files
+Follow-up question: Would you rely on Cockpit alone to spot a crash loop?
+Follow-up answer: No. Alerts help, but verifying START_TIME and trace files directly confirms exact crash counts and captures crashdumps before rotation.
+Trap to listen for (an answer that fails): Assuming GREEN status in sapcontrol proves there were no overnight crashes.
+
+Interview question iq_s1_8 | level L3 (senior / scenario) | topic s1_proc
+Question: After an unplanned reboot, sapcontrol shows hdbindexserver stuck in YELLOW for 15 minutes and an operations manager asks you to kill -9 the process and restart. What do you do first?
+Model answer: First, I triage and communicate immediately that the database is still in startup recovery and push back firmly against kill -9, which risks interrupting crash recovery and lengthening the outage. Next, I preserve evidence and diagnose with cheap read-only OS checks: I check sapcontrol GetProcessList for PIDs and tail the latest indexserver trace file in cdtrace to see whether row-store loading or redo log replay is actively advancing. I also check OS I/O wait and memory loading via vmstat or iostat to distinguish normal heavy replay from a true hang or storage stall. If redo replay is progressing, the right action is to let recovery finish while keeping stakeholders updated with progress milestones. Only if trace timestamps are completely frozen and storage is verified healthy would I capture a runtime dump before considering escalation to SAP Support. Once GREEN, I verify M_SERVICES and app connectivity, then investigate why recovery took 15 minutes, such as oversized row tables or slow storage.
+MUST-SAY POINTS for iq_s1_8 (grade the candidate against these):
+  * push back against kill -9 during YELLOW recovery
+  * tail indexserver trace file to verify active progress
+  * check row-store load or redo replay plus OS I/O
+  * let active recovery finish and update stakeholders
+  * capture runtime dump before drastic action if truly hung
+  * post-incident check of recovery duration cause
+Follow-up question: Why does a long interval between savepoints make startup YELLOW last longer?
+Follow-up answer: More redo log entries accumulate since the last completed savepoint, so HANA must replay more log volume during crash recovery.
+Trap to listen for (an answer that fails): Killing hdbindexserver with kill -9 because YELLOW lasted longer than expected.
+
+========================================================================
+INTERVIEW QUESTIONS for topic s1_mdc: Multitenant Database Containers (SYSTEMDB vs Tenants) & SQL Access
+========================================================================
+
+Interview question iq_s1_9 | level L1 (fundamentals) | topic s1_mdc
+Question: Explain the difference between SYSTEMDB and a Tenant Database in SAP HANA MDC.
+Model answer: In Multitenant Database Containers, a single SAP HANA installation consists of one SYSTEMDB and one or more isolated tenant databases. SYSTEMDB is dedicated to system-wide management: it owns landscape topology, central configuration, and tenant lifecycle commands like creating, starting, stopping, and recovering tenants, without storing business data. Each tenant database is completely isolated at the SQL layer, with its own indexserver, catalog, users, roles, audit logs, and persistence folders. This separation allows an administrator to back up, recover, or restart a single tenant without disturbing sibling tenants running on the same system. It is the standard architecture in SAP HANA 2.0.
+MUST-SAY POINTS for iq_s1_9 (grade the candidate against these):
+  * one SYSTEMDB plus one or more tenants
+  * SYSTEMDB is management-only with no app data
+  * isolated catalog, users, roles, and persistence per tenant
+  * tenant runs its own indexserver
+  * independent backup/recovery and lifecycle per tenant
+Follow-up question: Can a user created inside tenant PRD automatically log into tenant QAS?
+Follow-up answer: No. Users and roles are strictly isolated per database container.
+Trap to listen for (an answer that fails): Describing SYSTEMDB as a shared application schema or claiming users are shared across all tenants.
+
+Interview question iq_s1_10 | level L2 (operations) | topic s1_mdc
+Question: How do you prevent a non-production or reporting tenant from starving a production tenant sharing the same MDC host?
+Model answer: By default, tenants in an MDC system share the host's memory and CPU pool, which creates a noisy-neighbor risk if multiple workloads coexist on one server. First, in production environments, common practice is to avoid mixing non-prod and prod tenants on the same host altogether where budget allows. When multiple tenants do share a host, I configure tenant-specific memory caps using allocation_limit in global.ini at the database layer for each tenant, and set global_allocation_limit appropriately at the host level. I also configure CPU and thread governance using workload classes and admission control inside each tenant so a runaway query cannot saturate all cores. Finally, I monitor per-service consumption regularly in M_SERVICE_MEMORY from SYSTEMDB.
+MUST-SAY POINTS for iq_s1_10 (grade the candidate against these):
+  * tenants share host RAM/CPU by default
+  * set tenant allocation_limit in database layer of global.ini
+  * workload classes / admission control for CPU and statement limits
+  * monitor from SYSTEMDB via M_SERVICE_MEMORY
+  * best practice avoids mixing prod and non-prod on same host
+Follow-up question: Where do you check the effective allocation_limit for a specific tenant?
+Follow-up answer: Query M_INIFILE_CONTENTS filtered by allocation_limit or check M_SERVICE_MEMORY for EFFECTIVE_ALLOCATION_LIMIT.
+Trap to listen for (an answer that fails): Saying MDC automatically gives every tenant an equal hard RAM partition out of the box.
+
+Interview question iq_s1_11 | level L2 (operations) | topic s1_mdc
+Question: An admin runs ALTER SYSTEM START DATABASE PRD and gets an error. What are the two most likely reasons?
+Model answer: The most common mistake is executing the command while connected to a tenant database instead of SYSTEMDB. Cross-tenant lifecycle commands like START DATABASE, STOP DATABASE, CREATE DATABASE, and RECOVER DATABASE only run in SYSTEMDB. The second likely cause is missing privileges: the connected SYSTEMDB user must hold the DATABASE ADMIN system privilege. I verify my connection context immediately with SELECT DATABASE_NAME FROM M_DATABASE and check granted privileges before reconnecting to SYSTEMDB with a named administrative account.
+MUST-SAY POINTS for iq_s1_11 (grade the candidate against these):
+  * executed inside a tenant instead of SYSTEMDB
+  * missing DATABASE ADMIN privilege
+  * verify container via M_DATABASE
+  * reconnect to SYSTEMDB
+Follow-up question: What is the third check if container and privileges are both right?
+Follow-up answer: Check M_DATABASES and the PRD indexserver trace file in case PRD is locked in recovery or failing startup due to disk/memory errors.
+Trap to listen for (an answer that fails): Assuming START DATABASE is an OS shell command or can be executed from inside the tenant.
+
+Interview question iq_s1_12 | level L3 (senior / scenario) | topic s1_mdc
+Question: During peak business hours, tenant PRD stops responding while tenant QAS on the same host continues working fine. What do you do first?
+Model answer: First, I triage the impact and confirm the outage is isolated to tenant PRD while SYSTEMDB and QAS remain healthy, which immediately rules out running HDB restart on the entire host. Next, I preserve evidence before touching anything: I connect to SYSTEMDB to query M_DATABASES and M_SERVICES, check sapcontrol GetProcessList on the OS, and inspect the latest PRD indexserver trace, OOM, and crashdump files in cdtrace/DB_PRD. Once I diagnose whether PRD was stopped manually, crashed from an OOM, or hit a log-full freeze, I resolve any blocking condition first and then take the least destructive action: ALTER SYSTEM START DATABASE PRD from SYSTEMDB. After startup completes, I verify M_SERVICES shows ACTIVE and confirm with the application team that real business logins succeed. Finally, I communicate recovery status to stakeholders, document the root cause from the preserved traces, and tighten auditing or memory guardrails so it does not recur.
+MUST-SAY POINTS for iq_s1_12 (grade the candidate against these):
+  * triage: isolate to PRD and do not restart full host
+  * preserve evidence: M_DATABASES, M_SERVICES, sapcontrol, PRD traces
+  * resolve underlying blocker (OOM/disk) before starting
+  * least destructive fix: ALTER SYSTEM START DATABASE PRD in SYSTEMDB
+  * verify app connectivity and document/prevent root cause
+Follow-up question: What if trace logs show PRD was stopped by a manual STOP DATABASE command?
+Follow-up answer: Start PRD, verify recovery, then check the SYSTEMDB audit log to see who ran it and restrict DATABASE ADMIN grants.
+Trap to listen for (an answer that fails): Running HDB restart on the host and knocking QAS offline too.
+
+========================================================================
+INTERVIEW QUESTIONS for topic s1_tools: Admin Tools, Directory Layout, SID/<sid>adm & HDB/sapcontrol
+========================================================================
+
+Interview question iq_s1_13 | level L1 (fundamentals) | topic s1_tools
+Question: What are the main administration tools in SAP HANA today, and when do you use each one?
+Model answer: SAP HANA Cockpit is the primary web-based tool for day-to-day administration, alerting, memory monitoring, backups, user management, and HSR oversight across on-prem and HANA Cloud systems. SAP HANA Database Explorer is the companion web SQL console used for running queries, exploring catalog objects, and analyzing plans. For headless automation, scripting, and emergency triage when web UIs are unavailable, I use hdbsql from the command line. In SAP ABAP landscapes like S/4HANA, DBA Cockpit inside the SAP application server is also used for integrated database monitoring. SAP HANA Studio is legacy and deprecated, so I treat it strictly as a fallback on older estates rather than a primary tool.
+MUST-SAY POINTS for iq_s1_13 (grade the candidate against these):
+  * SAP HANA Cockpit for web admin and monitoring
+  * Database Explorer for SQL console
+  * hdbsql for CLI and scripting
+  * DBA Cockpit for SAP ABAP landscapes
+  * HANA Studio is legacy
+Follow-up question: What additional portal is used specifically for HANA Cloud fleet operations?
+Follow-up answer: SAP HANA Cloud Central, which handles provisioning, scaling, start/stop, and instance-level lifecycle.
+Trap to listen for (an answer that fails): Naming SAP HANA Studio as the current flagship administration tool.
+
+Interview question iq_s1_14 | level L1 (fundamentals) | topic s1_tools
+Question: Describe the standard Linux directory layout for an on-prem SAP HANA installation and the role of <sid>adm.
+Model answer: An on-prem SAP HANA system separates binaries, persistence, and backups across dedicated filesystems for performance and safety. Shared executables and global configuration live under /hana/shared/<SID>, while local instance files, profiles, and trace directories sit under /usr/sap/<SID>/HDB<NN>. Data volumes reside in /hana/data/<SID> and redo log volumes reside in /hana/log/<SID>, kept on separate storage paths to avoid I/O contention. Backups typically target /hana/backup or an external backint agent. All operational OS commands run under the <sid>adm Linux user, which loads the instance environment and provides shortcut aliases like cdtrace and cdpy.
+MUST-SAY POINTS for iq_s1_14 (grade the candidate against these):
+  * /hana/shared for binaries/config
+  * /usr/sap/<SID>/HDB<NN> for instance and traces
+  * /hana/data for data volumes
+  * /hana/log for redo log volumes
+  * <sid>adm owns OS operations and environment
+Follow-up question: Why should /hana/data and /hana/log not share the same slow disk or root filesystem?
+Follow-up answer: Savepoints write heavily to data volumes while commits write synchronously to log volumes; isolating them prevents I/O contention and stops log growth from crashing the OS root filesystem.
+Trap to listen for (an answer that fails): Saying HANA stores data volumes and logs inside /usr/sap or running HDB commands as root.
+
+Interview question iq_s1_15 | level L2 (operations) | topic s1_tools
+Question: How do HDB commands and sapcontrol differ when starting, stopping, or checking an on-prem HANA instance?
+Model answer: Both HDB and sapcontrol are executed as <sid>adm on-prem, but they serve slightly different operational roles. HDB start, HDB stop, and HDB info are convenient local wrapper scripts that act on the local host instance. sapcontrol talks to the SAP Start Service (sapstartsrv) and supports richer structured commands such as GetProcessList, GetSystemInstanceList across multi-host landscapes, and WaitforStarted or WaitforStopped for scripted automation. Because HA cluster managers and lifecycle tools interact through sapstartsrv, sapcontrol is generally preferred in automated runbooks and scale-out monitoring. Regardless of which tool I use, I verify process states return GREEN rather than assuming a command exited cleanly.
+MUST-SAY POINTS for iq_s1_15 (grade the candidate against these):
+  * both run as <sid>adm
+  * HDB is a local wrapper script
+  * sapcontrol talks to sapstartsrv
+  * sapcontrol supports GetProcessList and multi-host GetSystemInstanceList
+  * verify GREEN status after operations
+Follow-up question: Why is 'su - <sid>adm' with the hyphen important before running either command?
+Follow-up answer: The hyphen loads the full login profile and HANA environment variables like PATH and DIR_INSTANCE.
+Trap to listen for (an answer that fails): Saying HDB and sapcontrol are identical or suggesting they work in SAP HANA Cloud.
+
+Interview question iq_s1_16 | level L3 (senior / scenario) | topic s1_tools
+Question: SAP HANA Cockpit is timing out during a P1 production slowdown and you get paged. What do you do first?
+Model answer: First, I triage the business impact on the bridge call to confirm whether the application itself is down or just Cockpit is unreachable. I do not waste minutes troubleshooting Cockpit during a P1 database incident. Instead, I preserve evidence and bypass the web UI immediately by SSHing to the Linux host as <sid>adm and running cheap read-only checks: sapcontrol -nr <NN> -function GetProcessList, df -h on data/log/trace filesystems, and hdbsql queries against M_SYSTEM_OVERVIEW, M_SERVICE_THREADS, and M_BLOCKED_TRANSACTIONS. If hdbsql also hangs, I inspect recent trace files in cdtrace and capture an OS-level runtime dump before considering any restart. Once I apply the least destructive targeted fix and verify application recovery, I communicate status to stakeholders and then troubleshoot Cockpit separately as a follow-up item.
+MUST-SAY POINTS for iq_s1_16 (grade the candidate against these):
+  * triage whether app or only Cockpit is impacted
+  * bypass Cockpit immediately via SSH as <sid>adm
+  * run read-only sapcontrol, df -h, and hdbsql checks
+  * check traces / capture runtime dump if SQL hangs
+  * fix Cockpit separately after stabilizing production
+Follow-up question: How do you avoid typing database passwords on the command line during a hurried P1 triage?
+Follow-up answer: Use preconfigured hdbuserstore keys (hdbsql -U <KEY>) or let hdbsql prompt interactively without passing -p on the CLI.
+Trap to listen for (an answer that fails): Spending 20 minutes restarting SAP HANA Cockpit while production sits down.
+
+========================================================================
+INTERVIEW QUESTIONS for topic s1_lic: Licensing Basics, Editions, HANA Express & Sizing Fundamentals
+========================================================================
+
+Interview question iq_s1_17 | level L1 (fundamentals) | topic s1_lic
+Question: Explain how SAP HANA licensing works on-prem and the difference between enforced and unenforced licenses.
+Model answer: On-prem SAP HANA is licensed primarily by peak RAM consumption and tied to the system's System ID and Hardware Key. A newly installed system starts with a temporary license valid for roughly 90 days, which must be replaced with a permanent license from SAP Support Portal. Under an unenforced license, if peak memory usage exceeds the licensed limit, HANA raises alerts and records peak usage for audit and true-up without blocking operations. Under an enforced license, exceeding the licensed memory limit beyond tolerance can restrict allocation or lock down the database. If any license expires or becomes invalid, HANA enters lockdown mode until a valid key is installed in SYSTEMDB.
+MUST-SAY POINTS for iq_s1_17 (grade the candidate against these):
+  * memory-based license tied to SID and Hardware Key
+  * temporary license (~90 days) then permanent license
+  * unenforced alerts without immediate block
+  * enforced restricts or locks down on limit breach
+  * expired license causes lockdown mode
+Follow-up question: Where do you check license status and the hardware key?
+Follow-up answer: Query M_LICENSE in SYSTEMDB or check the License screen in SAP HANA Cockpit.
+Trap to listen for (an answer that fails): Claiming HANA licenses are CPU-core-only or that temporary licenses auto-renew on restart.
+
+Interview question iq_s1_18 | level L1 (fundamentals) | topic s1_lic
+Question: What is SAP HANA Express Edition, and how does sizing mindset differ between on-prem HANA and HANA Cloud?
+Model answer: SAP HANA Express Edition is a streamlined, free-to-use version of SAP HANA capped at 32 GB of RAM, built for developers, personal labs, and small production footprints on a laptop or modest VM. On-prem HANA sizing requires buying fixed hardware up front to cover peak RAM for active hot tables plus roughly 50 percent working-memory headroom for query intermediates and delta merges, along with properly isolated data and log storage. Because hardware procurement takes months, on-prem estates tend to size for multi-year growth. In SAP HANA Cloud, capacity is elastic and billed by memory, vCPU, and disk units, so sizing shifts from multi-year peak over-provisioning to right-sizing hot RAM, offloading warm/cold data to NSE or Data Lake, and scaling up temporarily for events like month-end close.
+MUST-SAY POINTS for iq_s1_18 (grade the candidate against these):
+  * HANA Express free up to 32 GB RAM
+  * on-prem sizing needs hot data + ~50% working headroom
+  * on-prem sizes for multi-year hardware peak
+  * HANA Cloud is elastic capacity-unit billing
+  * offload warm/cold data via NSE or Data Lake
+Follow-up question: Why does HANA need ~50% headroom above static table size?
+Follow-up answer: Intermediate query results, sorting, joins, and delta merges (which temporarily hold old and new Main stores) all consume working RAM.
+Trap to listen for (an answer that fails): Sizing HANA RAM strictly equal to raw disk table size with zero working-memory buffer.
+
+Interview question iq_s1_19 | level L2 (operations) | topic s1_lic
+Question: After migrating an on-prem HANA VM to new hypervisor hardware over the weekend, users cannot log in on Monday morning. What license check do you run?
+Model answer: Hardware or hypervisor changes frequently alter the system's Hardware Key, which invalidates the installed SAP HANA permanent license and triggers lockdown mode. I connect to SYSTEMDB as a user with LICENSE ADMIN privilege - which HANA still permits during lockdown - and query M_LICENSE to inspect HARDWARE_KEY, VALID, PERMANENT, and LOCKED_DOWN. Once I confirm the hardware key mismatch, I request a replacement permanent license key from SAP Support Portal tied to the new Hardware Key and SID. I then install it via SAP HANA Cockpit or SET SYSTEM LICENSE in SYSTEMDB, confirm VALID equals TRUE and LOCKED_DOWN clears, and verify application logins immediately.
+MUST-SAY POINTS for iq_s1_19 (grade the candidate against these):
+  * hardware change alters Hardware Key
+  * triggers license lockdown mode
+  * connect to SYSTEMDB with LICENSE ADMIN and query M_LICENSE
+  * generate matching license in SAP Support Portal
+  * apply via Cockpit or SET SYSTEM LICENSE
+Follow-up question: How do you prevent this on future hardware migrations?
+Follow-up answer: Add license verification and pre-staged/rapid SAP Support Portal license generation to the migration cutover checklist before handing the system back to users.
+Trap to listen for (an answer that fails): Rebuilding user accounts or restarting the VM repeatedly instead of checking M_LICENSE.
+
+Interview question iq_s1_20 | level L3 (senior / scenario) | topic s1_lic
+Question: At 8 a.m. Monday, all users on an on-prem HANA system are locked out with a license expiration error. What do you do first?
+Model answer: First, I triage the impact: acknowledge the P1 outage to the application team and business stakeholders, confirming no data is corrupted and this is a license lockdown. Next, I preserve evidence and diagnose cheaply by connecting to SYSTEMDB with a privileged LICENSE ADMIN account via hdbsql and querying M_LICENSE to capture exact SYSTEM_ID, HARDWARE_KEY, EXPIRATION_DATE, and LOCKED_DOWN status. I do not waste time restarting HANA, because restarts never clear an expired license. For the fix, I immediately generate the valid permanent (or temporary emergency if needed) license key from SAP Support Portal for that exact Hardware Key and apply it using SET SYSTEM LICENSE in SYSTEMDB. I then verify M_LICENSE shows VALID = TRUE and LOCKED_DOWN = FALSE, and confirm with the application team that user sessions reconnect cleanly. Finally, I update stakeholders, document the incident, and configure Cockpit license-expiry alerts with a 30-day calendar reminder so expiration never surprises the team again.
+MUST-SAY POINTS for iq_s1_20 (grade the candidate against these):
+  * triage P1 scope and reassure no data loss
+  * connect to SYSTEMDB with LICENSE ADMIN and query M_LICENSE
+  * do not restart HANA (restarts do not clear lockdown)
+  * generate key for exact Hardware Key and apply via SET SYSTEM LICENSE
+  * verify M_LICENSE and app logins
+  * prevent via 30-day alerting and renewal process
+Follow-up question: What if SAP Support Portal access is delayed during a weekend P1?
+Follow-up answer: Escalation contacts with S-user license privileges or SAP Support 24x7 emergency licensing can issue a temporary key rapidly once you provide exact SID, installation number, and Hardware Key.
+Trap to listen for (an answer that fails): Restarting HANA hoping for another grace period or trying to edit license files manually on disk.
+
