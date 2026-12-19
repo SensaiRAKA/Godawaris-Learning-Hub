@@ -44,8 +44,27 @@ const dataEnd = script.indexOf('/* ---------------- storage adapter');
 if (dataEnd < 0) { fail('Storage adapter marker not found'); process.exit(1); }
 const dataCode = script.slice(0, dataEnd);
 const ctx = vm.createContext({});
-vm.runInContext(dataCode + '\nthis.__OUT={STAGES,TOPICS,IQ,QUIZ,INCIDENTS,CONSOLE,DRILL,DETECT,RAPID,SEQS};', ctx);
+vm.runInContext(dataCode + '\nthis.__OUT={STAGES,TOPICS,IQ,QUIZ,INCIDENTS,CONSOLE,DRILL,DETECT,RAPID,SEQS};this.__PR=(typeof PRACTICE!=="undefined")?{PRACTICE,SBX_MISSIONS}:null;', ctx);
 const D = ctx.__OUT;
+
+// 3b. Practice links point at real labs, console tasks, incidents and missions
+if (ctx.__PR) {
+  const { PRACTICE, SBX_MISSIONS } = ctx.__PR;
+  const labIds = (script.match(/\{id:'(lab_[a-z]+)'/g) || []).map(x => x.slice(5, -1));
+  const bad = [];
+  for (const t of D.TOPICS) if (!PRACTICE[t.id]) bad.push('no PRACTICE entry for ' + t.id);
+  for (const [tid, p] of Object.entries(PRACTICE)) {
+    if (!D.TOPICS.find(t => t.id === tid)) bad.push('unknown topic ' + tid);
+    (p.labs || []).forEach(id => labIds.includes(id) || bad.push(tid + ': unknown lab ' + id));
+    (p.cli || []).forEach(id => D.CONSOLE.find(c => c.id === id) || bad.push(tid + ': unknown console task ' + id));
+    (p.inc || []).forEach(id => D.INCIDENTS.find(c => c.id === id) || bad.push(tid + ': unknown incident ' + id));
+    if (p.sbx && !SBX_MISSIONS[tid]) bad.push(tid + ': sbx flag without mission');
+  }
+  for (const [tid, m] of Object.entries(SBX_MISSIONS)) (m.steps || []).forEach(s => {
+    if (s.ask && !(s.ask.a >= 0 && s.ask.a < s.ask.o.length)) bad.push(tid + '.' + s.id + ': ask answer out of range');
+  });
+  bad.length ? fail('Practice map: ' + bad.join('; ')) : pass('Practice map: 40 topics linked, ' + Object.keys(SBX_MISSIONS).length + ' sandbox mission(s), all ids resolve');
+}
 
 console.log('Counts:', Object.fromEntries(Object.entries(D).map(([k,v]) => [k, v.length])));
 
