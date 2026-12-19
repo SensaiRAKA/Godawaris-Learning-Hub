@@ -80,3 +80,11 @@ const SBXV={
   USERS:'USER_NAME TEXT, USER_DEACTIVATED TEXT, DEACTIVATION_TIME TEXT, INVALID_CONNECT_ATTEMPTS INTEGER, LAST_SUCCESSFUL_CONNECT TEXT, LAST_INVALID_CONNECT_ATTEMPT TEXT, PASSWORD_CHANGE_NEEDED TEXT, IS_PASSWORD_LIFETIME_CHECK_ENABLED TEXT, USER_MODE TEXT, CREATOR TEXT, CREATE_TIME TEXT'
 };
 function SBXv(name,rows,extra){return {cols:SBXV[name]+(extra?', '+extra:''),rows:rows||[]};}
+/* parse ALTER SYSTEM ALTER CONFIGURATION ('file','LAYER'[,'DB']) SET|UNSET ('sec','key')[='v'], ... [WITH RECONFIGURE] */
+function SBXcfg(s){
+  const m=s.match(/^ALTER\s+SYSTEM\s+ALTER\s+CONFIGURATION\s*\(\s*'([^']+)'\s*,\s*'([^']+)'(?:\s*,\s*'([^']+)')?\s*\)\s*(SET|UNSET)\s*([\s\S]*?)(\s+WITH\s+RECONFIGURE)?$/i);
+  if(!m) return null;
+  const pairs=[];const re=/\(\s*'([^']+)'\s*,\s*'([^']+)'\s*\)(?:\s*=\s*'([^']*)')?/g;let p;
+  while((p=re.exec(m[5]))) pairs.push({sec:p[1].toLowerCase(),key:p[2].toLowerCase(),val:p[3]});
+  return {file:m[1].toLowerCase(),layer:m[2].toUpperCase(),db:m[3]?m[3].toUpperCase():null,unset:m[4].toUpperCase()==='UNSET',pairs,reconf:!!m[6]};
+}
