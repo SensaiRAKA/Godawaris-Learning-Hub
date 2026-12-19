@@ -139,7 +139,11 @@ One fix outside the flagged items: `CALL CHECK_TABLE_CONSISTENCY('SHOW_ACTIONS',
 - s8_exp1 ex `Monday after a combined patch weekend`: saptune command not in SAP guides (THP 'always' being wrong is confirmed by TPA)
 - s7_thr_abap ex `Slow screens, but HANA looks idle`: M_SERVICE_THREADS has CLIENT_IP, not CLIENT_HOST. Still flagged: thread-state meanings come from KBA 2114710
 
-### Errors found outside the flagged set (not fixed yet)
+### Log segment states and HSR log retention (fixed 2026-12-19)
 
-- Log segment states. Roughly 30 places (stage 2 and 5 topics, interview answers, the HSR log-full incident, quiz, detective cases) say BackedUp segments are the ones held for a disconnected HSR secondary. SQL Ref M_LOG_SEGMENTS: segments kept for a secondary are `RetainedFree`; `BackedUp` means backed up but still needed for restart.
-- `enable_log_retention = auto` is presented as the safe value that releases log when /hana/log fills. SR Guide: `auto` (the default) turns retention ON for logreplay secondaries. The size cap is `logshipping_max_retention_size` (default 1 TB per log volume); the other ways out are `off` or unregistering the secondary.
+Fixed in about 45 strings: s2_persist, s5_hsr_multi topic, interview answers, quiz, incidents, detective cases, the s8 cross-cutting topic and the log visual lab.
+
+- Log kept for a disconnected HSR secondary is in state `RetainedFree`. `BackedUp` and `Closed` mean the segment is still needed for restart (a savepoint issue). Source: SQL Ref M_LOG_SEGMENTS STATE.
+- `enable_log_retention = auto` is the default and turns retention on for logreplay secondaries. It does not release log. The guard is `logshipping_max_retention_size` (MB, default 1048576 = 1 TB per service): when it is non-zero, segments kept only for the secondary are reused at the cap or on log full, and the secondary then needs a full data shipping. With 0, retained log is never reused and a log full stops the primary. Source: SR Guide SPS08, configuration parameters and Log Retention for Secondary Disconnect.
+- Fix wording now: set a non-zero cap below the free log space (or `enable_log_retention = off`, or unregister the secondary), then `ALTER SYSTEM RECLAIM LOG`. `force` is only for multitarget takeover, per the SR Guide.
+- The incident config query now uses `LIKE '%retention%'`, so it also returns the cap.
