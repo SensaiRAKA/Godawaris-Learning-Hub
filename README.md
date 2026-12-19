@@ -1,16 +1,31 @@
 # Godawari's SAP HANA Mastery Studio (v3.0)
 
-Single-file, offline-ready, mobile-first + responsive desktop Studio for **SAP HANA 2.0 (on-prem)** and **SAP HANA Cloud** database administration and senior/SME interview mastery.
+Offline-ready, mobile-first + responsive desktop Studio for **SAP HANA 2.0 (on-prem)** and **SAP HANA Cloud** database administration and senior/SME interview mastery.
 
-**One file (`index.html`). Vanilla JS. Zero build step. Zero external dependencies. 100% ASCII source.**
+**Vanilla JS. Zero build step. Zero external dependencies. 100% ASCII source.**
+
+## File layout
+
+```
+index.html          page shell (markup only) - loads the files below in order
+css/app.css         all styles
+js/data/core.js     incident spine, ranks, stage list, empty content arrays (load first)
+js/data/stage1.js   Stage 1 content: topics, interview Qs, quiz, incidents, console,
+...                 drills, detective, rapid fire, runbooks (one file per stage)
+js/data/stage8.js
+js/data/deep.js     deep-dive content per topic (DEEP.<topicId>), merged into TOPICS
+js/app.js           app code: state, home, router, labs, war room, quiz, interview, coach
+```
+
+To change a topic, edit its stage file. Plain `<script>` files (not JSON), so the page also works when opened straight from disk.
 
 ---
 
 ## Deploy on GitHub Pages
 
-1. Upload `index.html` and `README.md` to the root of `SensaiRAKA/Godawaris-Learning-Hub` (`main` branch).
+1. Push `index.html`, `css/` and `js/` to the root of `SensaiRAKA/Godawaris-Learning-Hub` (`main` branch).
 2. Confirm **Settings -> Pages** deploys from `main` / `/ (root)`.
-3. Open `https://sensairaka.github.io/Godawaris-Learning-Hub/` on mobile (360 px+) and tap **Add to Home Screen**, or open on a laptop for the 3-column Studio view.
+3. Open `https://sensairaka.github.io/Godawaris-Learning-Hub/` on mobile (360 px+) and tap **Add to Home Screen**, or open on a laptop.
 
 ---
 
