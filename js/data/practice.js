@@ -8,7 +8,7 @@ const PRACTICE={
   s1_lic:{labs:[],cli:[],inc:['inc_s1_2']},
   s2_persist:{labs:['lab_log','lab_sp'],cli:[],inc:['inc_s2_1']},
   s2_savepoint:{labs:['lab_sp'],cli:['c_s2_1'],inc:['inc_s2_1']},
-  s2_merge:{labs:['lab_merge'],cli:['c_s2_2','c_s2_3'],inc:['inc_s2_2'],sbx:true},
+  s2_merge:{labs:['lab_merge'],cli:['c_s2_2','c_s2_3'],inc:['inc_s2_2']},
   s2_mvcc:{labs:['lab_mvcc'],cli:['c_s2_4','c_s2_5'],inc:['inc_s2_3']},
   s2_load_part:{labs:['lab_merge'],cli:['c_s2_6'],inc:['inc_s3_2']},
   s3_mem:{labs:['lab_merge'],cli:['c_s3_1','c_s3_2'],inc:['inc_s3_1']},
@@ -43,37 +43,40 @@ const PRACTICE={
   s8_exp2:{labs:[],cli:['c_s8_5'],inc:['inc_s8_3']}
 };
 
-/* SANDBOX MISSIONS: a simulated tenant PRD on hana01. Sizes in GB (converted to bytes when seeded).
-   Numbers are illustrative and consistent with Visual Lab 1 (480 GB limit, 418 GB used, 95 GB main + 26 GB delta). */
-const SBX_MISSIONS={
-  s2_merge:{
-    t:'Monday 9 AM: two tables with runaway delta stores',
-    brief:'Users say finance reports got slow over the weekend. You are connected to tenant PRD as your admin user. Investigate with real SQL, fix what you can, and prove it worked.',
-    world:'merge',
-    snippets:[
-      {l:'Biggest deltas',c:'SELECT TOP 10 SCHEMA_NAME, TABLE_NAME, RAW_RECORD_COUNT_IN_DELTA,\n  ROUND(MEMORY_SIZE_IN_MAIN/1024/1024/1024, 1) AS MAIN_GB,\n  ROUND(MEMORY_SIZE_IN_DELTA/1024/1024/1024, 1) AS DELTA_GB\nFROM M_CS_TABLES\nORDER BY MEMORY_SIZE_IN_DELTA DESC;'},
-      {l:'Merge history',c:'SELECT TOP 20 START_TIME, TABLE_NAME, MOTIVATION, SUCCESS, ERROR_DESCRIPTION\nFROM M_DELTA_MERGE_STATISTICS\nORDER BY START_TIME DESC;'},
-      {l:'Auto merge on?',c:'SELECT SCHEMA_NAME, TABLE_NAME, AUTO_MERGE_ON\nFROM TABLES\nWHERE IS_COLUMN_TABLE = \'TRUE\';'},
-      {l:'Memory headroom',c:'SELECT SERVICE_NAME,\n  ROUND(TOTAL_MEMORY_USED_SIZE/1024/1024/1024, 1) AS USED_GB,\n  ROUND(EFFECTIVE_ALLOCATION_LIMIT/1024/1024/1024, 1) AS LIMIT_GB\nFROM M_SERVICE_MEMORY;'},
-      {l:'mergedog config',c:'SELECT FILE_NAME, LAYER_NAME, SECTION, KEY, VALUE\nFROM M_INIFILE_CONTENTS\nWHERE SECTION = \'mergedog\';'}
-    ],
-    steps:[
-      {id:'find',do:'Find the column table with the biggest delta store.',hint:'Query M_CS_TABLES and sort by MEMORY_SIZE_IN_DELTA descending. The "Biggest deltas" snippet does it.',
-        need:'q:M_CS_TABLES',ask:{q:'Which table has the biggest delta store?',o:['BILLING.INVOICE_LINES','APP_SCHEMA.SALES_FACT','SAPHANADB.ACDOCA'],a:0,
-        x:'INVOICE_LINES carries about 26 GB of unmerged delta. Reads must scan the delta row by row, which is why reports slowed.'}},
-      {id:'why1',do:'Find out why INVOICE_LINES is not merging on its own.',hint:'M_DELTA_MERGE_STATISTICS keeps every merge attempt with SUCCESS and ERROR_DESCRIPTION.',
-        need:'q:M_DELTA_MERGE_STATISTICS',ask:{q:'Why do the automatic merges of INVOICE_LINES fail?',o:['Not enough free memory to build the new main','Auto merge is switched off for the table','The table hit the 2 billion row limit'],a:0,
-        x:'A merge builds a new main store while the old one is still in memory. For a 95 GB main that needs roughly another 95 GB of headroom, and PRD only has about 62 GB free.'}},
-      {id:'why2',do:'SALES_FACT also has a big delta, but no failed merges. Find out why.',hint:'Check the AUTO_MERGE_ON column in the TABLES catalog view.',
-        need:'q:TABLES',ask:{q:'Why is SALES_FACT not being merged?',o:['Auto merge was switched off for it','Its merges fail for lack of memory','mergedog is inactive for the whole system'],a:0,
-        x:'Someone switched auto merge off for an ETL load and never switched it back on. mergedog skips tables with AUTO_MERGE_ON = FALSE. M_INIFILE_CONTENTS shows mergedog itself is still active.'}},
-      {id:'fix2',do:'Switch auto merge back on for APP_SCHEMA.SALES_FACT and watch mergedog pick it up.',hint:'ALTER TABLE "APP_SCHEMA"."SALES_FACT" ENABLE AUTOMERGE;  then re-run the merge history query after a few seconds.',
-        need:'st:salesMerged'},
-      {id:'try1',do:'Check memory headroom, then try a hard merge of BILLING.INVOICE_LINES anyway.',hint:'MERGE DELTA OF "BILLING"."INVOICE_LINES";  Expect it to fail: that is the lesson.',
-        need:'st:invoiceFailedHard'},
-      {id:'fix1',do:'Free headroom safely and merge INVOICE_LINES for real.',hint:'The ETL team confirmed the two ETL_STAGE history tables are cold. UNLOAD them (they reload from disk on next access, no data is lost), check M_SERVICE_MEMORY, then run the merge again.',
-        need:'st:invoiceMerged'}
-    ],
-    take:'Big delta = slow reads. Check M_DELTA_MERGE_STATISTICS for the reason before acting: memory (free headroom, or partition so each merge is smaller) or auto merge off (switch it back on). Never fire hard merges on giant tables without checking headroom first.'
-  }
+/* ---------- SANDBOX MISSION LIBRARY ----------
+   Missions live in js/data/sbx/stageN.js and add themselves to SBX_MISSIONS[topicId].
+   Mission shape: {t, brief, conn?, prompt?, views:{NAME:{cols,rows}}, tiles?:[{k,f(x)}],
+   cmds?:[{re, run(x,match), ev?}] (SQL admin statements), sh?:[{re, run(x,match), ev?}] (Linux shell),
+   init?(x), after?(x), snippets:[{l,c}], steps:[{id, do, hint, need:'q:VIEW'|'event', ask?:{q,o,a,x}}], take}
+   x = {q(sql,params), one(sql,params), run(sql,params), ev(name), has(name), st (mission state), last (views of last SELECT), err(code,msg), now(), later(ms,fn)}
+   Scenario clock: Monday 2026-12-21 09:05 on host hana01, system PRD, instance 00. */
+const SBX_MISSIONS={};
+const SBX_G=1073741824;
+function SBXT(minsAgo){
+  const d=new Date(Date.UTC(2026,11,21,9,5,0)-minsAgo*60000);
+  const p=n=>String(n).padStart(2,'0');
+  return d.getUTCFullYear()+'-'+p(d.getUTCMonth()+1)+'-'+p(d.getUTCDate())+' '+p(d.getUTCHours())+':'+p(d.getUTCMinutes())+':'+p(d.getUTCSeconds())+'.'+String(100+Math.abs(minsAgo*37)%900).slice(0,3);
+}
+/* sapcontrol-style timestamp: "21.12.2026 09:05:00" */
+function SBXD(minsAgo){const t=SBXT(minsAgo);return t.slice(8,10)+'.'+t.slice(5,7)+'.'+t.slice(0,4)+' '+t.slice(11,19);}
+/* common column lists (only real HANA column names) */
+const SBXV={
+  M_DATABASE:'SYSTEM_ID TEXT, DATABASE_NAME TEXT, HOST TEXT, START_TIME TEXT, VERSION TEXT, USAGE TEXT',
+  M_DATABASES:'DATABASE_NAME TEXT, DESCRIPTION TEXT, ACTIVE_STATUS TEXT, ACTIVE_STATUS_DETAILS TEXT, OS_USER TEXT, OS_GROUP TEXT, RESTART_MODE TEXT',
+  M_SERVICES:'HOST TEXT, PORT INTEGER, SERVICE_NAME TEXT, PROCESS_ID INTEGER, DETAIL TEXT, ACTIVE_STATUS TEXT, SQL_PORT INTEGER, COORDINATOR_TYPE TEXT',
+  M_CS_TABLES:'HOST TEXT, PORT INTEGER, SCHEMA_NAME TEXT, TABLE_NAME TEXT, PART_ID INTEGER, RECORD_COUNT REAL, RAW_RECORD_COUNT_IN_MAIN REAL, RAW_RECORD_COUNT_IN_DELTA REAL, MEMORY_SIZE_IN_TOTAL REAL, MEMORY_SIZE_IN_MAIN REAL, MEMORY_SIZE_IN_DELTA REAL, ESTIMATED_MAX_MEMORY_SIZE_IN_TOTAL REAL, LOADED TEXT, LAST_MERGE_TIME TEXT, LOAD_UNIT TEXT',
+  TABLES:'SCHEMA_NAME TEXT, TABLE_NAME TEXT, TABLE_TYPE TEXT, IS_COLUMN_TABLE TEXT, AUTO_MERGE_ON TEXT, IS_PARTITIONED TEXT, PRELOAD TEXT, LOAD_UNIT TEXT, RECORD_COUNT REAL',
+  M_SERVICE_MEMORY:'HOST TEXT, PORT INTEGER, SERVICE_NAME TEXT, TOTAL_MEMORY_USED_SIZE REAL, EFFECTIVE_ALLOCATION_LIMIT REAL, ALLOCATION_LIMIT REAL, HEAP_MEMORY_USED_SIZE REAL, SHARED_MEMORY_USED_SIZE REAL',
+  M_INIFILE_CONTENTS:'FILE_NAME TEXT, LAYER_NAME TEXT, TENANT_NAME TEXT, HOST TEXT, SECTION TEXT, KEY TEXT, VALUE TEXT',
+  M_INIFILE_CONTENT_HISTORY:'TIME TEXT, FILE_NAME TEXT, LAYER_NAME TEXT, TENANT_NAME TEXT, HOST TEXT, SECTION TEXT, KEY TEXT, VALUE TEXT, PREV_VALUE TEXT, USER_NAME TEXT, COMMENTS TEXT',
+  M_CONNECTIONS:'HOST TEXT, PORT INTEGER, CONNECTION_ID INTEGER, CONNECTION_STATUS TEXT, USER_NAME TEXT, CLIENT_HOST TEXT, CLIENT_IP TEXT, START_TIME TEXT, IDLE_TIME REAL, TRANSACTION_ID INTEGER, CURRENT_STATEMENT_ID TEXT, CURRENT_SCHEMA_NAME TEXT',
+  M_SERVICE_THREADS:'HOST TEXT, PORT INTEGER, SERVICE_NAME TEXT, THREAD_ID INTEGER, THREAD_TYPE TEXT, THREAD_METHOD TEXT, THREAD_DETAIL TEXT, THREAD_STATE TEXT, DURATION REAL, CALLER TEXT, CALLING TEXT, CONNECTION_ID INTEGER, USER_NAME TEXT, APPLICATION_USER_NAME TEXT, LOCK_WAIT_NAME TEXT, STATEMENT_HASH TEXT',
+  M_BACKUP_CATALOG:'ENTRY_ID INTEGER, ENTRY_TYPE_NAME TEXT, BACKUP_ID INTEGER, SYS_START_TIME TEXT, SYS_END_TIME TEXT, STATE_NAME TEXT, COMMENT TEXT, MESSAGE TEXT, SYSTEM_ID TEXT',
+  M_BACKUP_CATALOG_FILES:'ENTRY_ID INTEGER, BACKUP_ID INTEGER, SOURCE_TYPE_NAME TEXT, SERVICE_TYPE_NAME TEXT, HOST TEXT, DESTINATION_TYPE_NAME TEXT, DESTINATION_PATH TEXT, BACKUP_SIZE REAL, REDO_LOG_POSITION REAL',
+  M_SERVICE_REPLICATION:'HOST TEXT, PORT INTEGER, SERVICE_NAME TEXT, SITE_ID INTEGER, SITE_NAME TEXT, SECONDARY_HOST TEXT, SECONDARY_PORT INTEGER, SECONDARY_SITE_ID INTEGER, SECONDARY_SITE_NAME TEXT, SECONDARY_ACTIVE_STATUS TEXT, REPLICATION_MODE TEXT, OPERATION_MODE TEXT, REPLICATION_STATUS TEXT, REPLICATION_STATUS_DETAILS TEXT, SHIPPED_LOG_BUFFERS_COUNT REAL, LAST_LOG_POSITION REAL, SHIPPED_LOG_POSITION REAL, REPLAYED_LOG_POSITION REAL',
+  M_LOG_SEGMENTS:'HOST TEXT, PORT INTEGER, VOLUME_ID INTEGER, PARTITION_ID INTEGER, SEGMENT_ID INTEGER, FILE_NAME TEXT, STATE TEXT, TOTAL_SIZE REAL, USED_SIZE REAL, MIN_POSITION REAL, MAX_POSITION REAL',
+  M_VOLUME_FILES:'HOST TEXT, PORT INTEGER, VOLUME_ID INTEGER, FILE_TYPE TEXT, FILE_NAME TEXT, USED_SIZE REAL, TOTAL_SIZE REAL',
+  M_DISKS:'HOST TEXT, PATH TEXT, USAGE_TYPE TEXT, TOTAL_SIZE REAL, USED_SIZE REAL, FILESYSTEM_TYPE TEXT',
+  USERS:'USER_NAME TEXT, USER_DEACTIVATED TEXT, DEACTIVATION_TIME TEXT, INVALID_CONNECT_ATTEMPTS INTEGER, LAST_SUCCESSFUL_CONNECT TEXT, LAST_INVALID_CONNECT_ATTEMPT TEXT, PASSWORD_CHANGE_NEEDED TEXT, IS_PASSWORD_LIFETIME_CHECK_ENABLED TEXT, USER_MODE TEXT, CREATOR TEXT, CREATE_TIME TEXT'
 };
+function SBXv(name,rows,extra){return {cols:SBXV[name]+(extra?', '+extra:''),rows:rows||[]};}

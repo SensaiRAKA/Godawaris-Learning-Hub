@@ -515,7 +515,7 @@ function chkHtml(c){
     +'<button class="btn ghost sm" data-chkreveal="1">Reveal</button><div class="chk-ans">'+esc(c.a)+'</div></div>';
 }
 /* ---------- hands-on links from a topic ---------- */
-function practiceOf(t){return (typeof PRACTICE!=='undefined'&&PRACTICE[t.id])||{labs:[],cli:[],inc:[]};}
+function practiceOf(t){const p=Object.assign({labs:[],cli:[],inc:[]},(typeof PRACTICE!=='undefined'&&PRACTICE[t.id])||{});p.sbx=typeof SBX_MISSIONS!=='undefined'&&!!SBX_MISSIONS[t.id];return p;}
 function practiceCta(t){
   const p=practiceOf(t);
   if(p.sbx) return '<button class="btn gold full practice-cta" data-sbxopen="'+t.id+'">Try it hands-on: open the HANA sandbox &rarr;</button>';
