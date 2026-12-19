@@ -89,6 +89,7 @@ SBX_MISSIONS.s8_cloud_delta={
   t:'First day on HANA Cloud: your on-prem habits vs a managed service',
   brief:'Your company\'s first production SAP HANA Cloud instance went live. Memory looks high and a BI user runs heavy queries. You are an experienced on-prem DBA, connected with SQL as DBADMIN. Find out which of your usual moves still work.',
   conn:'H00 on SAP HANA Cloud (DBADMIN)',
+  ver:'SAP HANA Cloud',
   prompt:'you@laptop:~$',
   views:{
     M_DATABASE:SBXv('M_DATABASE',[['H00','H00','hana',SBXT(20160),'4.00.000.00.1728375763','PRODUCTION']]),
@@ -150,6 +151,7 @@ SBX_MISSIONS.s8_cloud_delta={
     t:'The HANA Cloud bill doubled last month',
     brief:'Finance asks why the HANA Cloud invoice doubled. Four weeks ago someone scaled production H00 to 256 GB for a two-day migration. There is also a development instance. You have SQL on H00 and the Cloud Central console (simulated here as commands).',
     conn:'H00 on SAP HANA Cloud (DBADMIN)',
+    ver:'SAP HANA Cloud',
     prompt:P,
     views:{
       '_SYS_STATISTICS.HOST_SERVICE_MEMORY':{cols:'SNAPSHOT_ID TEXT, SERVER_TIMESTAMP TEXT, HOST TEXT, SERVICE_NAME TEXT, TOTAL_MEMORY_USED_SIZE REAL',rows:mem},

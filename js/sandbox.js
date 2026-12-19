@@ -255,7 +255,7 @@ function sbxRender(){
     if(r.err){
       res='<div class="sbx-err">'+(r.err.hana!==undefined?'SAP DBTech JDBC: ['+r.err.hana+']: ':'')+esc(r.err.message)+'</div>';
     }else if(r.shell!==undefined){
-      res='<div class="sbx-term'+(r.info?' info':r.bad?' bad':'')+'"><div class="sbx-prompt">'+esc(r.prompt||'prdadm@hana01:/usr/sap/PRD/HDB00>')+' '+esc(r.shell)+'</div><pre>'+esc(r.out||'')+'</pre></div>';
+      res='<div class="sbx-term'+(r.info?' info':r.bad?' bad':'')+'"><div class="sbx-prompt">'+esc(r.prompt||'prdadm@hana01:/usr/sap/PRD/HDB00>')+' '+esc(r.shell)+'</div><pre'+(/\|| {3,}|\t/.test(r.out||'')?' class="tbl"':'')+'>'+esc(r.out||'')+'</pre></div>';
     }else if(r.msg){
       res='<div class="sbx-ok'+(r.info?' info':'')+'">'+esc(r.msg)+'</div>';
     }else{
@@ -270,7 +270,7 @@ function sbxRender(){
   const vlist=Object.keys(st.m.views||{});
   const hasSh=!!(st.m.sh&&st.m.sh.length);
   el.innerHTML='<div class="sbx">'
-    +'<div class="sbx-head"><div><div class="eyebrow">HANA Sandbox &middot; simulated</div><div class="sbx-conn"><i></i>'+esc(st.mem.conn||st.m.conn||'PRD@hana01:30041')+' &middot; HANA 2.0 SPS07</div></div>'
+    +'<div class="sbx-head"><div><div class="eyebrow">HANA Sandbox &middot; simulated</div><div class="sbx-conn"><i></i>'+esc(st.mem.conn||st.m.conn||'PRD@hana01:30041')+' &middot; '+esc(st.m.ver||'HANA 2.0 SPS07')+'</div></div>'
     +'<button class="btn ghost sm" data-sbxreset="1">Reset</button></div>'
     +'<h2>'+esc(st.m.t)+'</h2>'
     +'<p class="sub">'+esc(st.m.brief)+'</p>'

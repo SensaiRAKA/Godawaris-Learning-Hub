@@ -618,5 +618,6 @@ code.term{font-family:var(--mono);font-size:.84em;background:#0a1a20;color:#9fe7
 .sbx-term.bad{border-color:#5a1f24}
 .sbx-term.info{opacity:.85}
 .sbx-prompt{color:var(--ok);white-space:pre-wrap;word-break:break-all;margin-bottom:4px}
-.sbx-term pre{margin:0;color:#d8f6fa;white-space:pre;font-family:inherit;font-size:inherit}
+.sbx-term pre{margin:0;color:#d8f6fa;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:inherit}
+.sbx-term pre.tbl{white-space:pre;word-break:normal}
 .sbx-term.bad pre{color:#ffb4b6}
