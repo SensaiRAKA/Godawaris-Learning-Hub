@@ -1,0 +1,275 @@
+SAP HANA DBA INTERVIEW QUESTION BANK - STAGE 7: Monitoring, Diagnostics & Tuning
+Covers: Alerts, M_ Views, Traces & Plan Analysis
+Why this stage matters: Structured triage with M_ views, expensive statements, blocked transactions, runtime dumps, consistency checks, and SAP Support.
+Source: Godawari's HANA Mastery Studio, https://sensairaka.github.io/Godawaris-Learning-Hub/
+Each question has a model answer and MUST-SAY POINTS. When grading, check the candidate's answer against the must-say points of that exact question id.
+
+========================================================================
+INTERVIEW QUESTIONS for topic s7_alerts: Alerts, Embedded Statistics Service, M_ Views Habit & Health Checks (SAP SQL Statement Collection)
+========================================================================
+
+Interview question iq_s7_1 | level L1 (fundamentals) | topic s7_alerts
+Question: What is the Embedded Statistics Service in SAP HANA, where does it store data, and how does it help during post-incident forensics?
+Model answer: The Embedded Statistics Service runs directly inside indexserver and nameserver under the _SYS_STATISTICS schema. It periodically collects snapshots of memory, CPU, disk, savepoints, unloads, and replication health, evaluates alert thresholds, and populates _SYS_STATISTICS.STATISTICS_CURRENT_ALERTS, which feeds SAP HANA Cockpit Alerts. Because live M_ monitoring views only reflect the current instant, the _SYS_STATISTICS.HOST_* history tables (like HOST_SERVICE_MEMORY and HOST_SAVEPOINTS) are essential for post-incident forensics: they let you look back at what happened at 3 AM last night after memory or CPU has already returned to normal. You should never disable it in production, though you do monitor its collector schedule and retention so _SYS_STATISTICS tables do not bloat.
+MUST-SAY POINTS for iq_s7_1 (grade the candidate against these):
+  * runs embedded inside indexserver/nameserver under _SYS_STATISTICS
+  * drives Cockpit Alerts via STATISTICS_CURRENT_ALERTS
+  * stores historical snapshots in HOST_* views for post-incident forensics
+  * do not disable in prod; monitor STATISTICS_SCHEDULE and retention
+Follow-up question: How do you check if the statistics collectors themselves stopped running?
+Follow-up answer: Query _SYS_STATISTICS.STATISTICS_SCHEDULE for inactive or stuck collectors and check indexserver traces for statisticsserver errors.
+Trap to listen for (an answer that fails): Saying the Statistics Service is a separate external Linux server you must install separately in HANA 2.0.
+
+Interview question iq_s7_2 | level L1 (fundamentals) | topic s7_alerts
+Question: What is the SAP HANA SQL Statement Collection (Mini Checks), and how do senior DBAs use it in practice?
+Model answer: The SAP HANA SQL Statement Collection - distributed and regularly updated by SAP via an SAP Note (searchable as SAP HANA SQL Statement Collection) - is the standard curated library of diagnostic SQL queries used by both SAP Support engineers and experienced HANA DBAs. Its centerpiece is the HANA Mini Checks query, which runs dozens of automated best-practice checks in seconds across memory, OS tuning, backups, HSR, parameters, MVCC, delta merges, and table row limits, flagging every anomaly clearly with 'X' in the output. Rather than writing brittle ad-hoc scripts from scratch, I run the Mini Checks during weekly/monthly health reviews, right after migrations or patches, and before opening complex SAP Support tickets so obvious misconfigurations are caught immediately.
+MUST-SAY POINTS for iq_s7_2 (grade the candidate against these):
+  * official SAP-maintained library of diagnostic SQL scripts (via SAP Note)
+  * includes HANA Mini Checks auditing memory, OS, backups, HSR, parameters, MVCC, row limits
+  * used for proactive weekly/monthly health checks and pre/post-upgrade baselines
+  * same toolkit SAP Support uses to evaluate system health
+Follow-up question: Should you blindly apply every single parameter change flagged by Mini Checks without context?
+Follow-up answer: No. Mini Checks highlight deviations to investigate; you evaluate each flag against your specific workload, HANA revision, and SAP Notes before making changes under change control.
+Trap to listen for (an answer that fails): Never having heard of SAP HANA Mini Checks or the SQL Statement Collection.
+
+Interview question iq_s7_3 | level L2 (operations) | topic s7_alerts
+Question: Walk through your structured 5-minute morning health check routine using M_ views (without relying on a web UI).
+Model answer: I follow a fast, repeatable top-down sequence in hdbsql or Database Explorer so nothing slips through the cracks. First, I check M_SYSTEM_OVERVIEW and _SYS_STATISTICS.STATISTICS_CURRENT_ALERTS (rating >= 3) for immediate red flags. Second, I check availability and restarts via M_DATABASES, M_SERVICES, and M_SERVICE_STATISTICS (checking START_TIME for silent overnight crashes). Third, I check memory pressure via M_SERVICE_MEMORY (Used vs Limit) and M_CS_UNLOADS (LOW MEMORY count over the last 24 hours). Fourth, I check persistence and recoverability via M_SAVEPOINTS (critical phase spikes), M_LOG_SEGMENTS, and M_BACKUP_CATALOG (confirming overnight complete/diff and recent log backups succeeded). Fifth, on HSR estates I check M_SERVICE_REPLICATION (or systemReplicationStatus.py) for ACTIVE sync and low lag. That 5-minute loop catches 95 percent of brewing incidents before business users ever log in.
+MUST-SAY POINTS for iq_s7_3 (grade the candidate against these):
+  * M_SYSTEM_OVERVIEW and STATISTICS_CURRENT_ALERTS
+  * M_DATABASES / M_SERVICE_STATISTICS (check START_TIME for silent restarts)
+  * M_SERVICE_MEMORY and M_CS_UNLOADS (memory pressure)
+  * M_SAVEPOINTS and M_BACKUP_CATALOG (persistence & backups)
+  * M_SERVICE_REPLICATION (HSR sync)
+Follow-up question: What two periodic checks do you add weekly or monthly beyond the daily 5-minute loop?
+Follow-up answer: Check CERTIFICATES.VALID_TO, M_LICENSE expiry/usage, M_CS_TABLES approaching 2 billion rows, and run SAP Mini Checks plus CHECK_TABLE_CONSISTENCY.
+Trap to listen for (an answer that fails): Saying you just glance at SAP HANA Cockpit's green overview icon and call it done.
+
+Interview question iq_s7_4 | level L3 (senior / scenario) | topic s7_alerts
+Question: Users complain PRD was terrible between 2 AM and 3 AM last night, but by 9 AM everything looks completely GREEN in Cockpit. What do you do first?
+Model answer: First, I triage the exact window and symptom with the batch/app team: which specific jobs ran slow or failed between 02:00 and 03:00 (confirming UTC vs local timezone!) so I anchor my timeline accurately. Next, because live M_ views only show 9 AM state, I preserve and query historical telemetry: I check _SYS_STATISTICS.STATISTICS_ALERTS_BASE for alerts triggered between 02:00 and 03:00, _SYS_STATISTICS.HOST_SERVICE_MEMORY and HOST_RESOURCE_UTILIZATION_STATISTICS for memory/CPU spikes, M_CS_UNLOADS and M_SAVEPOINTS for overnight unloads or savepoint pauses, M_EXPENSIVE_STATEMENTS for heavy SQL outliers during that hour, and M_SERVICE_STATISTICS (START_TIME) plus cdtrace for any silent crash or OOM dump. I avoid guessing or changing parameters without evidence. Once historical data pinpoints the exact driver - for example, a 2:15 AM ETL job colliding with a complete backup and triggering 300 LOW MEMORY unloads - I propose the least destructive fix under change control (staggering batch schedules and adding an ETL Workload Class). Finally, I verify the fix on the next nightly run using the same _SYS_STATISTICS.HOST_* views, communicate the findings clearly to stakeholders, and tune alerting so critical overnight alerts page or notify properly.
+MUST-SAY POINTS for iq_s7_4 (grade the candidate against these):
+  * confirm exact incident time window (with timezone) and affected jobs
+  * pivot from live M_ views to historical _SYS_STATISTICS.HOST_* views and STATISTICS_ALERTS_BASE
+  * check M_EXPENSIVE_STATEMENTS, M_CS_UNLOADS, M_SAVEPOINTS, and cdtrace for overnight dumps
+  * correlate root cause before changing any configuration
+  * apply targeted fix (schedule stagger / Workload Class) and verify next night via HOST_* views
+Follow-up question: What if M_EXPENSIVE_STATEMENTS has zero rows for 2 AM?
+Follow-up answer: Check whether the expensive statements trace is enabled in global.ini -> [expensive_statement] and check M_SERVICE_THREAD_SAMPLES / _SYS_STATISTICS.HOST_SERVICE_THREAD_SAMPLES if retained.
+Trap to listen for (an answer that fails): Saying 'everything looks green at 9 AM so there is no way to see what happened at 2 AM'.
+
+========================================================================
+INTERVIEW QUESTIONS for topic s7_sql_perf: Expensive Statements Trace, SQL Plan Cache & Plan Visualizer (PlanViz) Overview
+========================================================================
+
+Interview question iq_s7_5 | level L1 (fundamentals) | topic s7_sql_perf
+Question: Compare the Expensive Statements Trace (M_EXPENSIVE_STATEMENTS) and the SQL Plan Cache (M_SQL_PLAN_CACHE). When does each one shine?
+Model answer: M_EXPENSIVE_STATEMENTS records individual SQL executions that cross a configured duration or memory threshold in global.ini -> [expensive_statement], capturing the exact bind parameters, peak memory, duration, and application user for that specific run. It shines when hunting sporadic slow reports or finding the exact single query that triggered an OOM spike. M_SQL_PLAN_CACHE stores compiled execution plans and cumulative statistics - execution count, total execution time, average time, and total memory - grouped by STATEMENT_HASH. It shines when diagnosing sustained high CPU caused by 'death by a thousand cuts': a tiny 30-millisecond query executed 200,000 times an hour never crosses a 5-second expensive-statement threshold, yet jumps straight to the top of M_SQL_PLAN_CACHE sorted by TOTAL_EXECUTION_TIME DESC.
+MUST-SAY POINTS for iq_s7_5 (grade the candidate against these):
+  * M_EXPENSIVE_STATEMENTS captures individual threshold-breaching runs with exact params and peak memory
+  * M_SQL_PLAN_CACHE aggregates cumulative counts, total time, and avg time per STATEMENT_HASH
+  * Expensive Statements catches single heavy outliers / OOM culprits
+  * SQL Plan Cache catches high-frequency fast queries burning total CPU
+Follow-up question: Which column links a query across M_SERVICE_THREADS, M_EXPENSIVE_STATEMENTS, and M_SQL_PLAN_CACHE?
+Follow-up answer: STATEMENT_HASH uniquely identifies the normalized SQL statement across all of them.
+Trap to listen for (an answer that fails): Relying only on M_EXPENSIVE_STATEMENTS and missing a 20 ms query executed a million times an hour.
+
+Interview question iq_s7_6 | level L2 (operations) | topic s7_sql_perf
+Question: What do you look for at an overview level when opening a slow query in Plan Visualizer (PlanViz / SQL Analyzer)?
+Model answer: When analyzing a slow query in PlanViz or the SQL Analyzer in Database Explorer, I start with the Overview summary (total execution time, peak memory, dominant execution engine, and tables touched) before diving into the timeline and operator graph. On the operator graph, I hunt for four classic HANA bottlenecks: first, dominant single operators consuming the bulk of elapsed time; second, massive intermediate row explosions (for example, a join generating 800 million intermediate rows only to aggregate down to 50 rows at the end, often from bad cardinality estimates or missing join filters); third, unnecessary engine transfers or Row Engine fallbacks; and fourth, serial single-threaded bottlenecks or missing partition/predicate pushdown (especially on SDA virtual tables or calculation views). That gives developers concrete evidence on which join, filter, or index to fix.
+MUST-SAY POINTS for iq_s7_6 (grade the candidate against these):
+  * start with Overview: total time, peak memory, dominant engine
+  * find dominant operators in timeline/graph
+  * spot intermediate row explosions / bad cardinality estimates
+  * check engine transitions, parallelism, and predicate/partition pushdown
+Follow-up question: When would you use EXPLAIN PLAN instead of PlanViz?
+Follow-up answer: When a query is too heavy or dangerous to execute live in production; EXPLAIN PLAN shows the optimizer's estimated plan safely without running the query.
+Trap to listen for (an answer that fails): Saying PlanViz automatically rewrites and fixes slow SQL for you.
+
+Interview question iq_s7_7 | level L2 (operations) | topic s7_sql_perf
+Question: M_SQL_PLAN_CACHE_OVERVIEW shows a low hit ratio (45%), millions of evictions, and high compilation CPU. What is the most likely cause and fix?
+Model answer: A low SQL Plan Cache hit ratio paired with heavy plan evictions and high compilation CPU almost always means an application is sending unparameterized dynamic SQL with hardcoded literal values - like 'WHERE ORDER_ID = 1001', '1002', '1003' - instead of using bind variables ('WHERE ORDER_ID = ?'). HANA has to compile and cache a separate plan for every literal value, thrashing the plan cache and burning CPU in compilation. I confirm this immediately by querying M_SQL_PLAN_CACHE for patterns with EXECUTION_COUNT = 1 and nearly identical SQL strings. The proper structural fix is working with developers to switch to parameterized queries/bind variables (and verifying plan cache sizing rather than blindly running ALTER SYSTEM CLEAR SQL PLAN CACHE during peak load, which triggers a compilation storm).
+MUST-SAY POINTS for iq_s7_7 (grade the candidate against these):
+  * unparameterized SQL with hardcoded literals instead of bind variables (?)
+  * confirm in M_SQL_PLAN_CACHE (many EXECUTION_COUNT = 1 similar queries)
+  * causes plan cache thrashing, evictions, and high compilation CPU
+  * fix at application layer with bind parameters; avoid blind CLEAR SQL PLAN CACHE during peak load
+Follow-up question: Does HANA have a parameter or feature for literal parameterization in certain cases?
+Follow-up answer: Yes, SAP HANA has query parameterization/cache tuning options (search SAP Notes for: HANA SQL plan cache literal parameterization), though fixing the app to use proper bind variables is always the cleanest long-term fix.
+Trap to listen for (an answer that fails): Scheduling an hourly cron job to run ALTER SYSTEM CLEAR SQL PLAN CACHE.
+
+Interview question iq_s7_8 | level L3 (senior / scenario) | topic s7_sql_perf
+Question: Right after a weekend HANA 2.0 revision patch, one critical finance closing query jumped from 400 ms to 35 seconds while the rest of PRD runs fine. Business wants you to downgrade HANA back to the old revision immediately. What do you do first?
+Model answer: First, I triage the scope: confirm only this single finance query regressed while the entire rest of PRD is healthy and stable, and push back calmly against a drastic full-database downgrade (remembering that HANA binary/persistence downgrades are not supported without a full backup restore to pre-upgrade state, which would lose all post-upgrade business data!). Next, I preserve evidence and diagnose cheaply: I grab the query's STATEMENT_HASH from M_EXPENSIVE_STATEMENTS and M_SQL_PLAN_CACHE, run EXPLAIN PLAN and capture a PlanViz trace in QAS/PRD to pinpoint the exact plan change (such as a bad join order or new execution engine choice like HEX), and search SAP Notes for optimizer regressions on the new revision. For the least destructive immediate fix under change control, I evaluate stabilizing the plan cleanly: testing a targeted SQL hint (or applying an Abstract SQL Plan / SQL Plan Stability entry if captured pre-upgrade, or checking SAP Note recommended optimizer hint for that specific query) in QAS first, then applying it to PRD. I verify the query drops back near 400 ms in M_EXPENSIVE_STATEMENTS and confirm with the finance team. Finally, I open an SAP Support case with the PlanViz trace and Full System Info Dump if it is an optimizer bug, update stakeholders, and add pre-upgrade Abstract SQL Plan capture for top critical queries to future patching runbooks.
+MUST-SAY POINTS for iq_s7_8 (grade the candidate against these):
+  * isolate regression to one query and explain why downgrading HANA loses post-upgrade data (downgrades unsupported without restore)
+  * capture STATEMENT_HASH, EXPLAIN PLAN, and PlanViz trace to identify exact operator/engine regression
+  * search SAP Notes for optimizer regressions on the new revision
+  * stabilize via targeted SQL hint or Abstract SQL Plan (SQL Plan Stability) tested in QAS
+  * verify latency returns to ~400 ms with finance team
+  * prevent by capturing Abstract SQL Plans for top critical SQL before future upgrades
+Follow-up question: What is SQL Plan Stability (Abstract SQL Plans) in SAP HANA?
+Follow-up answer: A built-in HANA feature that captures known-good abstract execution plans before an upgrade and lets you enforce them after the upgrade if a query's plan regresses.
+Trap to listen for (an answer that fails): Promising to run hdblcm to downgrade HANA back to the old revision without losing data.
+
+========================================================================
+INTERVIEW QUESTIONS for topic s7_thr_abap: Threads, Blocked Transactions & SAP Application (S/4HANA / ABAP) Interaction Basics
+========================================================================
+
+Interview question iq_s7_9 | level L1 (fundamentals) | topic s7_thr_abap
+Question: In an S/4HANA / SAP ABAP system, why is USER_NAME in M_CONNECTIONS not enough to identify who ran a bad query, and which fields do you query instead?
+Model answer: In SAP ABAP systems like S/4HANA, every application server maintains a pool of shared database connections logged in as one single technical database user - typically SAPHANADB or SAPABAP1. Reporting 'SAPHANADB is slow' tells the Basis team nothing because thousands of business users share that DB login. Instead, I join M_SERVICE_THREADS or M_CONNECTIONS with M_SESSION_CONTEXT (or read M_EXPENSIVE_STATEMENTS) to pull four exact SAP application attributes: APPLICATIONUSER (the real SAP business user ID), APPLICATIONSOURCE (the exact ABAP report/program and source line), CLIENT_HOST (which ABAP application server), and CLIENT_PID (the OS PID of the exact ABAP work process). Handing those four fields to the Basis team lets them jump straight to the exact process in transaction SM50 or SM66.
+MUST-SAY POINTS for iq_s7_9 (grade the candidate against these):
+  * ABAP app servers pool connections under one technical DB user (e.g., SAPHANADB)
+  * USER_NAME alone cannot identify the business user
+  * query M_SESSION_CONTEXT for APPLICATIONUSER and APPLICATIONSOURCE
+  * include CLIENT_HOST and CLIENT_PID from M_CONNECTIONS to match SM50/SM66
+Follow-up question: Are many IDLE connections from SAPHANADB in M_CONNECTIONS a sign of a connection leak?
+Follow-up answer: Not necessarily - ABAP work-process pools keep persistent open connections ready for reuse; they only become a problem if a connection holds an open uncommitted transaction or old MVCC snapshot.
+Trap to listen for (an answer that fails): Telling an SAP Basis team 'user SAPHANADB is blocking the database' without checking M_SESSION_CONTEXT.
+
+Interview question iq_s7_10 | level L2 (operations) | topic s7_thr_abap
+Question: Explain common THREAD_STATE values you watch in M_SERVICE_THREADS and what each one tells you during triage.
+Model answer: Reading THREAD_STATE in M_SERVICE_THREADS lets you categorize a slowdown in seconds. Running means the thread is actively burning CPU (check STATEMENT_HASH and JobWorker count for runaway queries or storms). LockWait (or RecordLock / ObjectLock / TableLock Wait) means sessions are blocked by another transaction - pivot straight to M_BLOCKED_TRANSACTIONS to find the root lock owner. JobExecWaiting or Semaphore Wait / Mutex Wait signals internal thread-pool saturation or lock contention inside the engine. WaitForConsistentLock points directly to a savepoint critical phase waiting to flush. Network Read / Network Write means HANA is waiting on the client application or network rather than doing DB work itself. Combining THREAD_STATE with M_SESSION_CONTEXT tells you both what is happening and who owns it.
+MUST-SAY POINTS for iq_s7_10 (grade the candidate against these):
+  * Running = active CPU execution (check STATEMENT_HASH)
+  * LockWait = transaction lock blocking (pivot to M_BLOCKED_TRANSACTIONS)
+  * JobExecWaiting / Semaphore / Mutex Wait = thread-pool saturation or internal contention
+  * WaitForConsistentLock = savepoint critical phase
+  * Network Read/Write = waiting on client/network
+Follow-up question: Why do you filter M_SERVICE_THREADS by IS_ACTIVE = 'TRUE' first?
+Follow-up answer: Because HANA maintains hundreds of idle background and pooled threads; filtering IS_ACTIVE = 'TRUE' isolates only threads doing or waiting on real work right now.
+Trap to listen for (an answer that fails): Panicking over 400 idle SqlExecutor threads when IS_ACTIVE = 'FALSE'.
+
+Interview question iq_s7_11 | level L2 (operations) | topic s7_thr_abap
+Question: How do SAP Software Update Manager (SUM) upgrades impact the underlying SAP HANA database, and how do you prepare HANA beforehand?
+Model answer: During an S/4HANA or ABAP upgrade, SUM runs an uptime Shadow Instance and shadow schema directly inside the same HANA database before downtime cutover. That creates three predictable database pressures: first, significant extra RAM consumption from shadow repository tables and intensive data conversions; second, heavy redo log generation that can flood /hana/log or the backup destination if log backup throughput is weak; and third, elevated CPU and delta merge activity during conversion phases. Before a SUM upgrade starts, I check memory headroom in M_SERVICE_MEMORY (freeing cold tables or scaling memory if needed), verify /hana/data, /hana/log, and /hana/backup space plus fast log backup completion, run SAP Mini Checks to clear existing issues, pause non-essential batch jobs, and confirm fresh baseline backups.
+MUST-SAY POINTS for iq_s7_11 (grade the candidate against these):
+  * SUM builds an uptime Shadow Instance/schema inside the same HANA DB
+  * causes temporary spikes in RAM, redo log volume, and CPU/delta merges
+  * prepare extra memory headroom and /hana/data, /hana/log, /hana/backup capacity
+  * verify fast log backup throughput and run pre-upgrade Mini Checks + backups
+Follow-up question: Should you switch production HANA to log_mode=overwrite during a SUM upgrade?
+Follow-up answer: Only if explicitly approved in the upgrade strategy and backed up right before and right after; most regulated production estates keep log_mode=normal with properly sized log/backup throughput so PITR stays intact throughout the upgrade.
+Trap to listen for (an answer that fails): Assuming an ABAP SUM upgrade only affects the application servers and has no impact on HANA RAM or redo logs.
+
+Interview question iq_s7_12 | level L3 (senior / scenario) | topic s7_thr_abap
+Question: The S/4HANA Basis lead calls during month-end saying 'all dialog work processes are frozen in SM66 on DB read/update - HANA is hung!' What do you do first?
+Model answer: First, I triage whether HANA itself is hung or selectively blocked by confirming whether I can connect via hdbsql as <sid>adm and whether all tenants or only S/4HANA's tenant is impacted. Next, I preserve evidence and run cheap read-only checks: I query M_SERVICE_THREADS (IS_ACTIVE='TRUE') grouped by THREAD_STATE and STATEMENT_HASH, M_BLOCKED_TRANSACTIONS, and M_SAVEPOINTS. Suppose M_BLOCKED_TRANSACTIONS reveals 60 dialog work processes in LockWait behind one single root LOCK_OWNER_CONNECTION_ID. I immediately join that root CONNECTION_ID to M_CONNECTIONS and M_SESSION_CONTEXT to extract APPLICATIONUSER, APPLICATIONSOURCE (e.g., Z_CUSTOM_REPOSTING:210), CLIENT_HOST, and CLIENT_PID. Rather than blindly running ALTER SYSTEM DISCONNECT SESSION on a pooled ABAP work process without coordination (which causes an uncoordinated ABAP dump and may auto-retry), I give the Basis lead those exact four fields so they inspect that work process in SM66/SM50 and cancel the stuck custom report cleanly at the ABAP layer (or approve my targeted DISCONNECT SESSION if the work process is orphaned). Once cleared, I verify M_BLOCKED_TRANSACTIONS drops to zero and dialog response times recover in SM66, update stakeholders, and pass the STATEMENT_HASH and APPLICATIONSOURCE to ABAP developers to add proper commit intervals.
+MUST-SAY POINTS for iq_s7_12 (grade the candidate against these):
+  * verify HANA responsiveness via hdbsql and scope impact
+  * check M_SERVICE_THREADS, M_BLOCKED_TRANSACTIONS, and M_SAVEPOINTS
+  * trace single root blocker and extract APPLICATIONUSER, APPLICATIONSOURCE, CLIENT_HOST, CLIENT_PID from M_SESSION_CONTEXT
+  * coordinate with Basis to cancel cleanly via SM50/SM66 (or approved DISCONNECT SESSION) rather than blind kill
+  * verify lock queue drains and SM66 dialog work processes recover
+  * hand STATEMENT_HASH and ABAP source to developers for commit-scope fix
+Follow-up question: What if hdbsql itself hangs and cannot connect to run M_SERVICE_THREADS?
+Follow-up answer: Then HANA may truly be hung or saturated: capture 2-3 Runtime Dumps via hdbcons on Linux and check OS CPU/I/O/memory before taking any restart action.
+Trap to listen for (an answer that fails): Telling Basis 'SAPHANADB is blocking everything' or blindly disconnecting 60 pooled ABAP connections.
+
+========================================================================
+INTERVIEW QUESTIONS for topic s7_traces_sap: Trace Files, Runtime Dumps, Call Stacks, Full System Info Dump & SAP Support Culture
+========================================================================
+
+Interview question iq_s7_13 | level L1 (fundamentals) | topic s7_traces_sap
+Question: What is a Runtime Dump (RTE dump) in SAP HANA, how does it differ from a crashdump, and how do you trigger one when SQL is frozen?
+Model answer: A crashdump is written automatically by HANA only when a service crashes unexpectedly. A Runtime Dump (RTE dump) is an on-demand diagnostic snapshot captured from a LIVE or hung HANA process without crashing or stopping it. It records every active thread's Call Stack, mutex/lock wait chains, top memory allocators, and SQL states into a trace file inside cdtrace. When HANA is so severely hung that even hdbsql cannot log in, you SSH to the host as <sid>adm, grab the target hdbindexserver PID from sapcontrol GetProcessList, and trigger 2 to 3 Runtime Dumps spaced 60 to 90 seconds apart using 'hdbcons -p <PID> "runtimedump dump"'. Capturing multiple dumps a minute apart proves to you and SAP Support which threads are genuinely stuck versus merely busy, and preserves critical evidence BEFORE any restart wipes memory.
+MUST-SAY POINTS for iq_s7_13 (grade the candidate against these):
+  * crashdump = automatic on crash; RTE dump = on-demand snapshot of live/hung process without stopping it
+  * captures thread Call Stacks, lock/mutex holders, and memory allocators
+  * works from Linux shell via hdbcons even when SQL is completely hung
+  * capture 2-3 dumps spaced 60-90s apart BEFORE restarting
+Follow-up question: What section inside a Runtime Dump do you inspect first for a live hang?
+Follow-up answer: The [THREADS] and [SHORT_CALL_STACKS] sections to see which mutex, lock, or I/O call active threads are stuck inside across all 2-3 dumps.
+Trap to listen for (an answer that fails): Thinking running a Runtime Dump restarts or crashes hdbindexserver.
+
+Interview question iq_s7_14 | level L2 (operations) | topic s7_traces_sap
+Question: What is a Full System Info Dump, how do you generate it safely, and what makes a truly good SAP Support incident?
+Model answer: A Full System Info Dump is SAP's standardized zip bundle collecting service trace files, crash/OOM/RTE dumps, .ini configurations, and key M_ view snapshots for a specified time range, generated via SAP HANA Cockpit or the OS script fullSystemInfoDump.py in $DIR_INSTANCE/exe/python_support. To generate it safely, I always check df -h first, scope it cleanly with --days=1 or --days=2 (and target --tenant) so it does not fill /usr/sap, and direct output to a directory with ample free space. Opening a strong SAP Support incident means never writing 'HANA is slow, please check.' I include the exact HANA revision, clear business impact, exact incident timestamps with timezone, recent changes, exact error codes or call-stack signatures, SAP Notes already checked, the scoped Full System Info Dump (plus RTE/OOM dumps), and confirm remote support connections are open if P1.
+MUST-SAY POINTS for iq_s7_14 (grade the candidate against these):
+  * Full System Info Dump bundles traces, dumps, ini files, and M_ views via Cockpit or fullSystemInfoDump.py
+  * scope with --days and check free disk space before generating
+  * good SAP ticket: exact revision, business impact, UTC timestamps, recent changes, Mini Checks / SAP Notes checked
+  * attach Full System Info Dump + RTE/OOM dumps and ready remote access for P1
+Follow-up question: Why are SAP Notes so central to SAP HANA administration compared to generic databases?
+Follow-up answer: SAP documents revision-specific bug fixes, kernel/OS baselines, SQL Statement Collection scripts, and official workarounds directly in SAP Notes, so searching Notes by exact error text or call stack often gives an immediate validated answer.
+Trap to listen for (an answer that fails): Running fullSystemInfoDump.py with no date limit into a 95%-full /usr/sap filesystem, or opening a P1 ticket with zero logs attached.
+
+Interview question iq_s7_15 | level L2 (operations) | topic s7_traces_sap
+Question: When troubleshooting a tricky bug, you raised an indexserver component trace level to 'debug'. What operational rules must you follow?
+Model answer: Raising component traces to 'debug' (or enabling SQL trace / kernel profiler) in production generates massive volumes of trace output rapidly and adds measurable CPU and disk I/O overhead. My operational rules are strict: first, target only the narrowest component (and specific user/application if using user-specific trace) rather than setting global trace levels to debug; second, check df -h on /usr/sap before turning it on and confirm trace file rotation limits (maxfiles and maxfilesize) are set; third, keep the debug trace active only for the exact minutes needed to reproduce the issue; and fourth, immediately UNSET the trace parameter back to default with WITH RECONFIGURE right after capturing the evidence, verifying in M_INIFILE_CONTENTS that no debug flag was left behind.
+MUST-SAY POINTS for iq_s7_15 (grade the candidate against these):
+  * scope narrowly to one component or user-specific trace
+  * verify /usr/sap free space and trace rotation limits first
+  * keep enabled only during exact reproduction window
+  * immediately UNSET back to default with WITH RECONFIGURE and verify in M_INIFILE_CONTENTS
+Follow-up question: Where do you inspect trace files from SQL without SSHing to Linux?
+Follow-up answer: Query M_TRACEFILES (to list files/sizes/timestamps) and M_TRACEFILE_CONTENTS (or Cockpit Diagnosis Files).
+Trap to listen for (an answer that fails): Leaving debug tracing turned on overnight on production and filling /usr/sap to 100%.
+
+Interview question iq_s7_16 | level L3 (senior / scenario) | topic s7_traces_sap
+Question: At 2 PM, tenant PRD completely stops responding - even local hdbsql hangs at login - while sapcontrol still shows hdbindexserver GREEN. Operations demands you run HDB restart immediately. What do you do first?
+Model answer: First, I triage the P1 outage on the bridge: confirm PRD SQL is completely unresponsive while sibling tenants/OS are checked, and negotiate a strict 3-minute evidence-preservation window before any restart - explaining that restarting immediately wipes every clue and risks the exact same freeze happening again an hour later. Next, I preserve volatile evidence from the Linux shell as <sid>adm: I check df -h (ruling out a 100% full /hana/log or /hana/data causing a freeze!), vmstat/iostat (ruling out OS swapping or dead storage), get PRD's hdbindexserver PID from sapcontrol GetProcessList, and immediately capture two Runtime Dumps 60 seconds apart using 'hdbcons -p <PID> "runtimedump dump"'. If df -h shows /hana/log at 100%, I fix the backup destination instead of restarting! If storage/OS are healthy and PRD's indexserver is genuinely deadlocked internally, then with RTE dumps safely on disk and stakeholder approval, I perform the least destructive recovery: stop/start ONLY tenant PRD (or HDB restart if SYSTEMDB is also hung). Once PRD comes online, I verify M_SERVICES and live ERP logins, immediately package a scoped Full System Info Dump including the two RTE dumps, search SAP Notes for the frozen call stack, and open a High/P1 SAP Support case so we eliminate the root cause permanently.
+MUST-SAY POINTS for iq_s7_16 (grade the candidate against these):
+  * negotiate brief 2-3 min evidence window before restarting
+  * check df -h (/hana/log & /hana/data full!) and vmstat/iostat first to rule out disk/OS freeze
+  * capture 2-3 Runtime Dumps via hdbcons -p <PID> BEFORE restarting a hung indexserver
+  * if genuine internal hang, restart only affected tenant if possible (avoid hitting healthy siblings)
+  * verify recovery + ERP logins, generate Full System Info Dump, and open SAP Support case with RTE dumps
+Follow-up question: Why capture TWO Runtime Dumps 60 seconds apart instead of just one?
+Follow-up answer: A single snapshot can catch a normal fast thread mid-syscall; two or three snapshots a minute apart prove which exact threads and mutexes are permanently frozen.
+Trap to listen for (an answer that fails): Running HDB restart immediately without checking df -h on /hana/log or capturing a single Runtime Dump.
+
+========================================================================
+INTERVIEW QUESTIONS for topic s7_consist: Table Consistency Checks (CHECK_TABLE_CONSISTENCY) & Proactive Health-Check Discipline
+========================================================================
+
+Interview question iq_s7_17 | level L1 (fundamentals) | topic s7_consist
+Question: What does CALL CHECK_TABLE_CONSISTENCY do, how does it differ from hdbbackupcheck, and what does a clean run return?
+Model answer: CALL CHECK_TABLE_CONSISTENCY('<action>', '<schema>', '<table>') is SAP HANA's built-in online SQL procedure that validates the structural and logical integrity of live Column Store and Row Store tables - verifying primary keys, unique constraints, main/delta consistency, dictionary integrity, and partitioning metadata. By contrast, hdbbackupcheck is an offline Linux CLI tool that validates physical checksums of backup files on disk without checking live table logic. A healthy, clean run of CHECK_TABLE_CONSISTENCY returns an empty result set (zero rows); any returned row details a specific table, column, partition, and error description that requires immediate investigation.
+MUST-SAY POINTS for iq_s7_17 (grade the candidate against these):
+  * online SQL procedure checking live table/index/PK/partition/dictionary integrity
+  * differs from hdbbackupcheck (which checks offline backup files on disk)
+  * clean run returns 0 rows (empty result set)
+  * any returned row signals an integrity anomaly needing investigation
+Follow-up question: How do you check which actions CHECK_TABLE_CONSISTENCY supports in your HANA version?
+Follow-up answer: Run CALL GET_CHECK_ACTIONS('CHECK_TABLE_CONSISTENCY');
+Trap to listen for (an answer that fails): Confusing CHECK_TABLE_CONSISTENCY with hdbbackupcheck or thinking a clean run prints 'OK' for every table.
+
+Interview question iq_s7_18 | level L2 (operations) | topic s7_consist
+Question: Why is running full-database CHECK_TABLE_CONSISTENCY on PRD at noon dangerous, and what is the smartest way to run it on a multi-terabyte production estate?
+Model answer: Running CALL CHECK_TABLE_CONSISTENCY('CHECK', NULL, NULL) across every table in a multi-terabyte production tenant forces HANA to load unloaded cold columns and partitions into memory while burning heavy CPU across cores. During daytime business hours, that triggers massive LOW MEMORY column unloads, OOM errors, and severe ERP slowdowns. The smartest enterprise pattern is twofold: first, schedule full-database consistency checks on a non-production or DR validation server right after refreshing it from PRD's latest backup - proving BOTH that the backup restores cleanly AND that PRD's tables are 100 percent consistent with ZERO CPU/RAM impact on live production; second, if run directly on PRD, run it strictly during quiet weekend maintenance windows (or partition/schema-scoped batches) with adequate RAM headroom.
+MUST-SAY POINTS for iq_s7_18 (grade the candidate against these):
+  * full DB check loads cold columns into RAM and burns heavy CPU
+  * daytime execution risks LOW MEMORY unloads and OOMs on PRD
+  * smartest pattern: run full check on a refreshed non-prod/DR copy of PRD backup (validates backup + consistency with zero PRD load)
+  * if on PRD directly, schedule off-peak weekend windows or scoped schema batches
+Follow-up question: If a table consistency check finds an error on a refreshed copy of PRD, what does that mean for live PRD?
+Follow-up answer: Unless the restore target itself had hardware corruption, the logical corruption likely originated inside live PRD and must be verified on that specific table in PRD immediately.
+Trap to listen for (an answer that fails): Running CALL CHECK_TABLE_CONSISTENCY('CHECK', NULL, NULL) during peak business hours.
+
+Interview question iq_s7_19 | level L2 (operations) | topic s7_consist
+Question: Describe the four pillars of a proactive SAP HANA health-check program you would implement as a senior DBA lead.
+Model answer: A mature, proactive SAP HANA health-check program moves a team from firefighting to prevention across four recurring pillars. First, Daily Triage & Alert Governance: verify embedded statistics alerts, silent service restarts (START_TIME), memory headroom/unloads, savepoints, backups, and HSR sync, keeping alerting crisp without noise. Second, Weekly/Monthly SAP Mini Checks: run the official SAP HANA SQL Statement Collection Mini Checks to detect parameter drift, Linux OS regressions, MVCC risks, and tables approaching the 2-billion-row wall well ahead of time. Third, Recoverability & Integrity Validation: automate hdbbackupcheck/hdbbackupdiag validation, execute quarterly DR restore drills, and run off-peak (or copy-based) CHECK_TABLE_CONSISTENCY. Fourth, Lifecycle & Expiry Hygiene: monitor CERTIFICATES.VALID_TO, M_LICENSE limits/expiry, backup catalog housekeeping, and stay current on SAP Security Notes and SPS revisions rehearsed in QAS.
+MUST-SAY POINTS for iq_s7_19 (grade the candidate against these):
+  * Daily triage of alerts, restarts, memory/unloads, savepoints, backups, HSR
+  * Weekly/monthly SAP HANA SQL Statement Collection (Mini Checks)
+  * Backup validation + restore drills + CHECK_TABLE_CONSISTENCY
+  * Certificate expiry, license usage, catalog housekeeping, and planned revision patching
+Follow-up question: Which of those four pillars changes most when managing SAP HANA Cloud instances?
+Follow-up answer: OS tuning, hdblcm patching, and backup execution shift to SAP, while SQL tuning, Mini Checks/alert review, security/certificates, capacity/NSE/Data Lake cost management, and recovery drills stay firmly with you.
+Trap to listen for (an answer that fails): Reducing health checks to 'watching Cockpit until an alert turns red'.
+
+Interview question iq_s7_20 | level L3 (senior / scenario) | topic s7_consist
+Question: Your Sunday night scheduled CHECK_TABLE_CONSISTENCY on PRD returns 4 corruption errors on a core billing table (duplicate primary key / broken inverted index). A teammate suggests immediately running a REPAIR action to clear the errors before Monday morning. What do you do first?
+Model answer: First, I triage the severity and stop my teammate from running any REPAIR_* action blindly: running an unguided repair on corrupted production data can silently delete or alter valid financial records and destroy diagnostic evidence. Next, I preserve evidence immediately: save the exact rows returned by CHECK_TABLE_CONSISTENCY (table, column, partition, error code, message), check recent indexserver traces and M_SERVICE_STATISTICS for hardware/storage errors or recent crashes, and critically - protect our existing clean backup chain (pause retention deletion so pre-corruption backups are not purged!). I then diagnose by searching SAP Notes for the exact consistency error code and checking whether it is a known benign secondary-index/concat-attribute defect (which SAP Notes sometimes fix safely by rebuilding just the index) versus true persistence/data-page corruption. I open a High/P1 SAP Support incident immediately attaching the exact consistency output and a scoped Full System Info Dump, and alert the finance/application leads transparently about the scope. Only after confirming a valid backup and receiving SAP Note/SAP Support confirmation do I execute the least destructive verified remediation (such as index rebuild or SAP-guided repair, or restore from clean backup if persistence is corrupted), then re-run CHECK_TABLE_CONSISTENCY on that table to confirm zero rows returned and verify data totals with finance.
+MUST-SAY POINTS for iq_s7_20 (grade the candidate against these):
+  * stop blind REPAIR_* execution (risks silent financial data loss)
+  * preserve exact error rows, check traces/hardware errors, and pause backup retention pruning to protect clean backups
+  * search SAP Notes by exact error text to separate secondary-index issue vs persistence corruption
+  * open High/P1 SAP Support case with Full System Info Dump and inform business leads
+  * apply only SAP-validated remediation after confirming backups, then re-verify 0 rows from CHECK_TABLE_CONSISTENCY
+Follow-up question: Why should you pause backup retention pruning the moment corruption is detected?
+Follow-up answer: If logical corruption occurred days earlier, you must prevent scheduled BACKUP CATALOG DELETE jobs from purging the last clean pre-corruption complete backup while investigating.
+Trap to listen for (an answer that fails): Immediately running CHECK_TABLE_CONSISTENCY('REPAIR', ...) on a core financial table without backups or SAP Support validation.
+

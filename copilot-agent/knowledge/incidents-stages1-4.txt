@@ -1,0 +1,623 @@
+SAP HANA DBA P1 INCIDENT ROLE-PLAY SCENARIOS - stages 1-4
+Source: Godawari's HANA Mastery Studio, https://sensairaka.github.io/Godawaris-Learning-Hub/
+Use these to run incident role-plays. Command outputs below are illustrative teaching output written for the scenario, not captured from a real system. Reveal an output only when the candidate asks for that check.
+
+THE 6-STEP INCIDENT SPINE (grade every incident answer against this order):
+- 1. TRIAGE: Scope business impact, affected tenants/users, and urgency before touching anything.
+- 2. PRESERVE: Capture volatile evidence (alerts, M_ views, traces, runtime dumps); do not destroy state via blind restarts.
+- 3. DIAGNOSE: Run cheapest read-only checks first to separate database, storage, OS, and application causes.
+- 4. FIX: Apply the least destructive effective action, honoring change control and keeping a rollback path.
+- 5. VERIFY: Confirm both database metrics and the business/application symptom have recovered.
+- 6. PREVENT: Document root cause, update alerting/runbooks, notify stakeholders, and open an SAP Support case with full diagnostics if needed.
+
+========================================================================
+INCIDENT inc_s1_1: Single Tenant PRD Down During Business Hours (stage 1, Foundations)
+========================================================================
+Opening scenario: At 10:15 AM, ERP users report connection failures to tenant PRD on host hana01 (instance 00). Tenant QAS and reporting workloads on the same host continue responding normally.
+
+Evidence checks the candidate can ask for:
+- Check: Query M_DATABASES in SYSTEMDB (KEY CHECK)
+  Command: SELECT DATABASE_NAME, ACTIVE_STATUS, ACTIVE_STATUS_DETAILS FROM M_DATABASES;
+  Illustrative output:
+    DATABASE_NAME | ACTIVE_STATUS | ACTIVE_STATUS_DETAILS
+    SYSTEMDB      | YES           |
+    QAS           | YES           |
+    PRD           | NO            | stopped
+- Check: Check OS process list as <sid>adm (KEY CHECK)
+  Command: sapcontrol -nr 00 -function GetProcessList
+  Illustrative output:
+    hdbdaemon        GREEN  elapsed 412:18:04
+    hdbnameserver    GREEN  elapsed 412:18:01
+    hdbindexserver   GREEN  elapsed 412:17:49 (QAS)
+    hdbcompileserver GREEN  elapsed 412:17:55
+    hdbwebdispatcher GREEN  elapsed 412:17:52
+- Check: Inspect latest PRD indexserver trace (KEY CHECK)
+  Command: tail -n 25 /usr/sap/HDB/HDB00/hana01/trace/DB_PRD/indexserver_hana01.30003.*.trc
+  Illustrative output:
+    10:12:41.102 [INFO] Received STOP DATABASE command from SYSTEMDB user OPS_JUNIOR
+    10:12:44.889 [INFO] Savepoint completed cleanly; shutting down indexserver
+    10:12:45.104 [INFO] Shutdown complete. No crashdump or OOM trace generated.
+- Check: Check M_SERVICES in SYSTEMDB for SQL ports
+  Command: SELECT DATABASE_NAME, SERVICE_NAME, SQL_PORT, ACTIVE_STATUS FROM SYS_DATABASES.M_SERVICES;
+  Illustrative output:
+    SYSTEMDB | nameserver  | 30013 | YES
+    QAS      | indexserver | 30041 | YES
+    PRD      | indexserver | 30015 | NO
+
+Possible actions and what happens:
+- Action: Run HDB stop && HDB start on host hana01 -> WORSENED
+  Effect: Full instance restart knocked healthy tenant QAS offline too during business hours and delayed recovery.
+- Action: Run ALTER SYSTEM START DATABASE PRD in SYSTEMDB -> RESOLVED
+  Effect: Tenant PRD started cleanly on SQL port 30015 without disturbing QAS or SYSTEMDB.
+- Action: Drop and recreate tenant PRD from SYSTEMDB -> WORSENED
+  Effect: Catastrophic overreaction: dropping PRD destroys live production persistence when only a tenant start was required.
+
+Root cause: Tenant PRD was stopped via SYSTEMDB STOP DATABASE command by a privileged user
+  Wrong answers candidates give: Expired SAP HANA temporary license; Underlying storage array failure on /hana/data; Host Linux kernel panic
+Best prevention: Restrict DATABASE ADMIN privileges in SYSTEMDB via role separation and enable audit policy on STOP DATABASE
+  Wrong answers candidates give: Disable QAS tenant permanently; Schedule nightly HDB restarts via cron
+Best stakeholder communication: Notify stakeholders that PRD is restored, confirm QAS remained unaffected, and open a follow-up privilege review
+  Wrong answers candidates give: Close the incident silently without informing the application team; Forward raw OS trace files to all business end users
+Ideal sequence:
+  1. Triage scope in M_DATABASES to confirm only PRD is down while QAS is healthy
+  2. Verify OS service states via sapcontrol GetProcessList
+  3. Inspect PRD indexserver trace to confirm graceful stop and rule out OOM/crash
+  4. Start only PRD with ALTER SYSTEM START DATABASE PRD in SYSTEMDB (never HDB restart)
+  5. Verify M_SERVICES shows ACTIVE and confirm application login
+  6. Tighten DATABASE ADMIN privileges, enable auditing, and update stakeholders
+Model interview narrative: First, I triaged the impact and confirmed only tenant PRD was unreachable while QAS and SYSTEMDB stayed healthy, which immediately ruled out restarting the whole HANA host. Next, I preserved evidence by querying M_DATABASES in SYSTEMDB, checking sapcontrol GetProcessList on the OS, and reading the latest PRD indexserver trace file. That confirmed a clean manual STOP DATABASE command with no crash or OOM condition. I then took the least destructive action by running ALTER SYSTEM START DATABASE PRD from SYSTEMDB, bringing PRD back online without disturbing sibling tenants. After verifying M_SERVICES showed ACTIVE and confirming with the application team that user logins worked, I posted a clear status update to stakeholders. To prevent recurrence, I recommended restricting DATABASE ADMIN privileges in SYSTEMDB and auditing tenant stop commands.
+
+========================================================================
+INCIDENT inc_s1_2: Monday 8 AM License Lockdown After Weekend Host Migration (stage 1, Foundations)
+========================================================================
+Opening scenario: Following a weekend hypervisor migration of host hana02 (instance 00), every application login to tenant PRD fails with 'database is locked down due to invalid license'.
+
+Evidence checks the candidate can ask for:
+- Check: Query M_LICENSE in SYSTEMDB as LICENSE ADMIN (KEY CHECK)
+  Command: SELECT SYSTEM_ID, HARDWARE_KEY, PRODUCT_LIMIT, EXPIRATION_DATE, PERMANENT, VALID, LOCKED_DOWN FROM M_LICENSE;
+  Illustrative output:
+    SYSTEM_ID | HARDWARE_KEY | PRODUCT_LIMIT | EXPIRATION_DATE | PERMANENT | VALID | LOCKED_DOWN
+    PRD       | K9482103741  | 512           | 2026-12-18      | TRUE      | FALSE | TRUE
+- Check: Verify OS processes with sapcontrol (KEY CHECK)
+  Command: sapcontrol -nr 00 -function GetProcessList
+  Illustrative output:
+    hdbdaemon        GREEN
+    hdbnameserver    GREEN
+    hdbindexserver   GREEN
+    hdbcompileserver GREEN
+    hdbwebdispatcher GREEN
+- Check: Check M_DATABASES and trace note (KEY CHECK)
+  Command: SELECT DATABASE_NAME, ACTIVE_STATUS FROM M_DATABASES;
+  Illustrative output:
+    SYSTEMDB | YES
+    PRD      | YES
+    (Note: services are up; SQL connections rejected for non-privileged users due to license lockdown.)
+- Check: Check change ticket for old Hardware Key
+  Command: cat /tmp/migration_precheck_license.txt
+  Illustrative output:
+    Pre-migration HARDWARE_KEY: A1120984432 (OLD hypervisor)
+    Current HARDWARE_KEY:       K9482103741 (NEW hypervisor)
+
+Possible actions and what happens:
+- Action: Run HDB stop && HDB start to reset grace period -> WORSENED
+  Effect: Restarting HANA never resets an invalid or expired license; it only added 8 minutes of unnecessary downtime.
+- Action: Generate permanent license for Hardware Key K9482103741 and apply via SET SYSTEM LICENSE in SYSTEMDB -> RESOLVED
+  Effect: M_LICENSE now shows VALID=TRUE, PERMANENT=TRUE, LOCKED_DOWN=FALSE. Application sessions reconnect immediately.
+- Action: Reinstall HANA binaries using hdblcm -> WORSENED
+  Effect: Reinstalling binaries does not resolve a Hardware Key mismatch and risks severe outage extension.
+
+Root cause: Hypervisor migration changed the Hardware Key, invalidating the permanent license and triggering lockdown mode
+  Wrong answers candidates give: Network firewall blocked port 30015; Corrupted redo log volume; hdbindexserver crashed from an out-of-memory error
+Best prevention: Add post-migration Hardware Key check and SAP Support Portal license regeneration to the cutover runbook plus 30-day expiry alerts
+  Wrong answers candidates give: Switch production to SAP HANA Express Edition; Restart HANA every Sunday night
+Best stakeholder communication: Inform stakeholders that data is intact, lockdown was caused by the new host Hardware Key, and logins are restored after applying the new key
+  Wrong answers candidates give: Send no update until the weekly status call; Tell the business the database was corrupted during migration
+Ideal sequence:
+  1. Triage the P1 login outage and reassure stakeholders that data is safe and services are GREEN
+  2. Connect to SYSTEMDB via hdbsql as a LICENSE ADMIN user and query M_LICENSE
+  3. Identify HARDWARE_KEY mismatch and LOCKED_DOWN=TRUE without wasting time on restarts
+  4. Generate a replacement permanent license key for the new Hardware Key in SAP Support Portal
+  5. Apply the license via SET SYSTEM LICENSE in SYSTEMDB and verify VALID=TRUE, LOCKED_DOWN=FALSE
+  6. Confirm application logins, communicate status, and update the migration checklist
+Model interview narrative: First, I triaged the P1 outage and confirmed via sapcontrol that all HANA services were GREEN and data was intact, meaning this was a license lockdown rather than a crash. I connected to SYSTEMDB with a LICENSE ADMIN account via hdbsql and queried M_LICENSE to preserve the exact SYSTEM_ID, new HARDWARE_KEY, and LOCKED_DOWN state. I avoided restarting HANA because restarts never clear an invalid license. After confirming the weekend hypervisor migration had altered the Hardware Key, I generated a matching permanent license key in SAP Support Portal and installed it using SET SYSTEM LICENSE in SYSTEMDB. I verified M_LICENSE returned VALID equals TRUE and LOCKED_DOWN equals FALSE, then confirmed with the application team that user logins resumed normally. Finally, I updated stakeholders and added Hardware Key verification and license replacement to our host-migration cutover checklist.
+
+========================================================================
+INCIDENT inc_s1_3: Post-Reboot Startup Stuck YELLOW & Cockpit Timing Out (stage 1, Foundations)
+========================================================================
+Opening scenario: After a planned OS patch reboot on host hana03 (instance 00), SAP HANA Cockpit cannot connect and the ops lead sees hdbindexserver YELLOW for 14 minutes. They ask you to kill -9 the process.
+
+Evidence checks the candidate can ask for:
+- Check: Check OS processes as <sid>adm (KEY CHECK)
+  Command: sapcontrol -nr 00 -function GetProcessList
+  Illustrative output:
+    hdbdaemon        GREEN   elapsed 0:14:22
+    hdbnameserver    GREEN   elapsed 0:14:19
+    hdbindexserver   YELLOW  elapsed 0:14:10  (Initializing / Loading Row Store)
+    hdbcompileserver GREEN   elapsed 0:14:14
+- Check: Tail latest indexserver trace in cdtrace (KEY CHECK)
+  Command: tail -n 15 /usr/sap/HDB/HDB00/hana03/trace/DB_PRD/indexserver_*.trc
+  Illustrative output:
+    06:12:04 [INFO] RowStore loading: 245 GB / 290 GB loaded (active disk read 380 MB/s)
+    06:13:55 [INFO] RowStore loading: 288 GB / 290 GB loaded
+    06:14:18 [INFO] RowStore load complete; opening SQL port 30015.
+- Check: Once SQL opens, query top Row Store tables in M_RS_TABLES (KEY CHECK)
+  Command: SELECT TOP 5 SCHEMA_NAME, TABLE_NAME, ROUND((USED_FIXED_PART_SIZE+USED_VARIABLE_PART_SIZE)/1024/1024,1) AS MB FROM M_RS_TABLES ORDER BY (USED_FIXED_PART_SIZE+USED_VARIABLE_PART_SIZE) DESC;
+  Illustrative output:
+    SCHEMA_NAME | TABLE_NAME      | MB
+    APP_LOG     | AUDIT_RAW_STAGE | 274500.4
+    SYS         | CS_COLUMNS_     | 112.2
+
+Possible actions and what happens:
+- Action: Run kill -9 on hdbindexserver and restart HDB -> WORSENED
+  Effect: Killing indexserver mid-startup forced crash recovery and restarted the 290 GB Row Store load from zero, doubling downtime.
+- Action: Do not kill; let active Row Store load finish, verify GREEN/SQL access, and plan Row-to-Column conversion -> RESOLVED
+  Effect: indexserver turned GREEN in 2 minutes cleanly; identified 274 GB misplaced Row Store table APP_LOG.AUDIT_RAW_STAGE.
+- Action: Enable PRELOAD on all tables in tenant PRD -> WORSENED
+  Effect: Preloading all column tables makes future startups even slower and risks immediate memory pressure.
+
+Root cause: A 274 GB application staging table was created in Row Store, forcing a full RAM load during startup
+  Wrong answers candidates give: hdbnameserver binary was deleted by the OS patch; Wrong SYSTEMDB port 30013; Missing hdbpreprocessor service
+Best prevention: Convert APP_LOG.AUDIT_RAW_STAGE to Column Store (or archive/partition) in a change window and alert on total Row Store size
+  Wrong answers candidates give: Use kill -9 whenever startup exceeds 5 minutes; Move all tables to Row Store for consistency
+Best stakeholder communication: Update the bridge call with live startup progress, confirm database is GREEN, and log a change request to convert the oversized Row Store table
+  Wrong answers candidates give: Blame the Linux patch team without checking M_RS_TABLES; Restart SAP HANA Cockpit repeatedly during startup
+Ideal sequence:
+  1. Push back immediately against kill -9 while indexserver is YELLOW
+  2. Bypass unavailable Cockpit and check sapcontrol GetProcessList as <sid>adm
+  3. Tail indexserver trace in cdtrace to confirm startup is actively advancing rather than hung
+  4. Allow Row Store load to finish cleanly and verify GREEN status and SQL connectivity
+  5. Query M_RS_TABLES to pinpoint the 274 GB misplaced Row Store table
+  6. Communicate recovery and schedule a controlled conversion to Column Store
+Model interview narrative: First, I triaged the situation and pushed back firmly against running kill -9 on a YELLOW indexserver, because interrupting startup forces crash recovery and extends the outage. Since Cockpit cannot connect until the database opens, I bypassed the UI via SSH as <sid>adm, checked sapcontrol GetProcessList, and tailed the indexserver trace file in cdtrace. The trace proved startup was actively progressing through a massive 290 GB Row Store load rather than hanging. I let the load finish cleanly, verified services turned GREEN and application logins worked, and then queried M_RS_TABLES to diagnose the root cause: a 274 GB staging table had been created in Row Store instead of Column Store. Finally, I updated stakeholders on recovery and opened a change request to convert that table to Column Store and monitor Row Store footprint going forward.
+
+========================================================================
+INCIDENT inc_s2_1: Periodic 15-Second Write Freezes Every 5 Minutes (stage 2, Core Internals)
+========================================================================
+Opening scenario: At 10:25 AM, ERP order postings on tenant PRD experience sudden 15-second write pauses like clockwork every 5 minutes (10:05, 10:10, 10:15, 10:20). Read-only reports remain responsive.
+
+Evidence checks the candidate can ask for:
+- Check: Inspect recent savepoints in M_SAVEPOINTS (KEY CHECK)
+  Command: SELECT TOP 5 START_TIME, STATE, ROUND(DURATION/1000000,2) AS DUR_S, ROUND(CRITICAL_PHASE_WAIT_TIME/1000000,2) AS WAIT_S, ROUND(CRITICAL_PHASE_DURATION/1000000,2) AS CRIT_S, ROUND(FLUSHED_SIZE/1024/1024,1) AS MB FROM M_SAVEPOINTS ORDER BY START_TIME DESC;
+  Illustrative output:
+    START_TIME          | STATE | DUR_S | WAIT_S | CRIT_S | MB
+    2026-12-19 10:20:00 | DONE  | 54.30 | 0.14   | 15.42  | 4820.5
+    2026-12-19 10:15:00 | DONE  | 51.85 | 0.11   | 14.90  | 4610.2
+    2026-12-19 10:10:00 | DONE  | 53.12 | 0.18   | 15.11  | 4795.0
+- Check: Check data volume write latency in M_VOLUME_IO_TOTAL_STATISTICS (KEY CHECK)
+  Command: SELECT PATH, TYPE, TOTAL_WRITES, ROUND(TOTAL_WRITE_TIME/NULLIF(TOTAL_WRITES,0)/1000,2) AS AVG_WRITE_MS FROM M_VOLUME_IO_TOTAL_STATISTICS;
+  Illustrative output:
+    PATH                               | TYPE | TOTAL_WRITES | AVG_WRITE_MS
+    /hana/data/PRD/mnt00001/hdb00003   | DATA | 982144       | 178.40 (spike from baseline 2.1ms)
+    /hana/log/PRD/mnt00001/hdb00003    | LOG  | 412890       | 1.85
+- Check: Verify savepoint parameters in M_INIFILE_CONTENTS (KEY CHECK)
+  Command: SELECT FILE_NAME, LAYER_NAME, KEY, VALUE FROM M_INIFILE_CONTENTS WHERE SECTION='persistence' AND KEY LIKE '%savepoint%';
+  Illustrative output:
+    FILE_NAME  | LAYER_NAME | KEY                  | VALUE
+    global.ini | DEFAULT    | savepoint_interval_s | 300
+- Check: Check active threads in M_SERVICE_THREADS
+  Command: SELECT THREAD_TYPE, THREAD_STATE, COUNT(*) FROM M_SERVICE_THREADS WHERE IS_ACTIVE='TRUE' GROUP BY THREAD_TYPE, THREAD_STATE;
+  Illustrative output:
+    THREAD_TYPE | THREAD_STATE          | COUNT
+    SqlExecutor | Running               | 14
+    SqlExecutor | WaitForConsistentLock | 0 (spiked to 38 during 10:20 savepoint)
+
+Possible actions and what happens:
+- Action: Raise savepoint_interval_s from 300 to 3600 to hide the 5-minute rhythm -> WORSENED
+  Effect: Dangerous workaround: 1-hour dirty-page bursts made the next savepoint critical phase last 65 seconds, bloated /hana/log, and jeopardized crash-recovery RTO.
+- Action: Restart tenant PRD indexserver to clear memory -> WORSENED
+  Effect: Unnecessary outage: storage latency on /hana/data persisted after restart and startup took longer due to slow disk reads.
+- Action: Escalate /hana/data storage latency with evidence to infra team and temporarily stagger heavy batch write jobs -> RESOLVED
+  Effect: Storage team found a degraded SAN controller path causing 178 ms write spikes on /hana/data. Path failover restored 2 ms latency; next savepoint critical phase dropped to 0.42 s.
+
+Root cause: Data volume (/hana/data) storage write latency stretched savepoint CRITICAL_PHASE_DURATION to 15 seconds
+  Wrong answers candidates give: An idle reporting session blocked MVCC garbage collection; Automatic log backups filled /hana/log; savepoint_interval_s was misconfigured to 15 seconds
+Best prevention: Enable Cockpit alerts on savepoint critical phase duration and /hana/data I/O latency, plus storage multipath redundancy checks
+  Wrong answers candidates give: Disable savepoints during business hours; Set savepoint_interval_s to 7200 permanently
+Best stakeholder communication: Update ERP leads with the exact 5-minute savepoint correlation, confirm SAN path fix restored sub-second critical phases, and verify order postings
+  Wrong answers candidates give: Tell the ERP team 15-second write pauses are normal in SAP HANA; Close the ticket without verifying the next 5-minute savepoint cycle
+Ideal sequence:
+  1. Triage the 5-minute periodicity on writes (classic savepoint signature)
+  2. Query M_SAVEPOINTS to separate CRITICAL_PHASE_WAIT_TIME (0.14s) from CRITICAL_PHASE_DURATION (15.4s)
+  3. Correlate high CRITICAL_PHASE_DURATION with /hana/data write latency in M_VOLUME_IO_TOTAL_STATISTICS
+  4. Refuse unsafe shortcuts like stretching savepoint_interval_s or blind restarts
+  5. Escalate storage metrics to infrastructure and stagger heavy batch writes
+  6. Verify the next savepoint critical phase drops below 1 second and confirm ERP postings recover
+Model interview narrative: The exact 5-minute rhythm on write pauses pointed straight to savepoints. First I triaged the impact and confirmed reads kept working while writes froze briefly every 300 seconds. I preserved evidence by querying M_SAVEPOINTS, where CRITICAL_PHASE_WAIT_TIME was normal at 0.14 seconds but CRITICAL_PHASE_DURATION spiked to over 15 seconds. Checking M_VOLUME_IO_TOTAL_STATISTICS proved /hana/data write latency had degraded to 178 milliseconds while /hana/log stayed healthy. I refused to mask the issue by inflating savepoint_interval_s, which would hurt crash-recovery RTO and bloat logs, and instead escalated the storage evidence to infrastructure while staggering heavy batch writes. Once the degraded SAN path failed over, I verified the next savepoint critical phase dropped to 0.42 seconds in M_SAVEPOINTS, confirmed ERP postings were smooth, and added savepoint-duration and storage-latency alerts.
+
+========================================================================
+INCIDENT inc_s2_2: Auto Delta Merge Failing on Unpartitioned 95 GB Billing Table (stage 2, Core Internals)
+========================================================================
+Opening scenario: At 2:10 PM, Cockpit alerts warn that column table BILLING.INVOICE_LINES has a 26 GB unmerged delta store and auto delta merges have failed 6 times since noon. Billing queries are slowing down.
+
+Evidence checks the candidate can ask for:
+- Check: Check recent failures in M_DELTA_MERGE_STATISTICS (KEY CHECK)
+  Command: SELECT TOP 5 START_TIME, TABLE_NAME, MOTIVATION, SUCCESS, ERROR_DESCRIPTION FROM M_DELTA_MERGE_STATISTICS WHERE TABLE_NAME='INVOICE_LINES' ORDER BY START_TIME DESC;
+  Illustrative output:
+    START_TIME          | TABLE_NAME    | MOTIVATION | SUCCESS | ERROR_DESCRIPTION
+    2026-12-19 14:05:11 | INVOICE_LINES | AUTO       | FALSE   | cannot allocate enough memory (need ~105 GB for Main2)
+    2026-12-19 13:35:04 | INVOICE_LINES | AUTO       | FALSE   | cannot allocate enough memory (need ~105 GB for Main2)
+- Check: Inspect table size, partitions, and row count in M_CS_TABLES (KEY CHECK)
+  Command: SELECT SCHEMA_NAME, TABLE_NAME, PART_ID, RECORD_COUNT, RAW_RECORD_COUNT_IN_DELTA, ROUND(MEMORY_SIZE_IN_MAIN/1024/1024,1) AS MAIN_MB, ROUND(MEMORY_SIZE_IN_DELTA/1024/1024,1) AS DELTA_MB FROM M_CS_TABLES WHERE TABLE_NAME='INVOICE_LINES';
+  Illustrative output:
+    SCHEMA_NAME | TABLE_NAME    | PART_ID | RECORD_COUNT | RAW_RECORD_COUNT_IN_DELTA | MAIN_MB | DELTA_MB
+    BILLING     | INVOICE_LINES | 0       | 1420500110   | 184220900                 | 95400.0 | 26810.4
+- Check: Check indexserver memory headroom in M_SERVICE_MEMORY (KEY CHECK)
+  Command: SELECT SERVICE_NAME, ROUND(TOTAL_MEMORY_USED_SIZE/1024/1024/1024,1) AS USED_GB, ROUND(EFFECTIVE_ALLOCATION_LIMIT/1024/1024/1024,1) AS LIMIT_GB FROM M_SERVICE_MEMORY WHERE SERVICE_NAME='indexserver';
+  Illustrative output:
+    SERVICE_NAME | USED_GB | LIMIT_GB
+    indexserver  | 418.2   | 480.0   (Free headroom: ~61.8 GB; cold staging tables hold 85 GB in RAM)
+- Check: Check large cold staging tables in M_CS_TABLES
+  Command: SELECT TOP 5 SCHEMA_NAME, TABLE_NAME, ROUND(MEMORY_SIZE_IN_TOTAL/1024/1024/1024,1) AS GB, LAST_MERGE_TIME FROM M_CS_TABLES WHERE SCHEMA_NAME='ETL_STAGE' ORDER BY MEMORY_SIZE_IN_TOTAL DESC;
+  Illustrative output:
+    SCHEMA_NAME | TABLE_NAME      | GB   | LAST_MERGE_TIME
+    ETL_STAGE   | LOAD_HIST_2024  | 52.4 | 2025-01-12
+    ETL_STAGE   | LOAD_HIST_2025  | 34.1 | 2025-11-04
+
+Possible actions and what happens:
+- Action: Immediately run MERGE DELTA OF BILLING.INVOICE_LINES during peak load -> WORSENED
+  Effect: Forced merge tried to allocate ~105 GB for Main2 with only 61.8 GB free, triggering heavy LOW MEMORY column unloads and query OOM failures across PRD.
+- Action: Disable mergedog in indexserver.ini to silence the alerts -> WORSENED
+  Effect: Disabling mergedog stopped merges across ALL tables in PRD, causing rapid delta bloat and system-wide degradation.
+- Action: Unload confirmed cold ETL_STAGE history tables to free ~86 GB RAM, run controlled merge on INVOICE_LINES, and schedule HASH/RANGE partitioning -> RESOLVED
+  Effect: Unloading cold ETL_STAGE tables raised free headroom to ~148 GB. Controlled merge succeeded cleanly; DELTA_MB dropped from 26.8 GB to 12 MB and billing queries normalized.
+
+Root cause: Unpartitioned 95 GB Main Store requires ~105 GB temporary RAM for Main2 during merge, exceeding the 61.8 GB free headroom
+  Wrong answers candidates give: The table exceeded the 2-billion-row hard limit; Savepoints were failing on /hana/data; mergedog was disabled globally
+Best prevention: Partition BILLING.INVOICE_LINES (PK-compliant HASH or HASH-RANGE) in a change window so merges run per partition and tier cold ETL_STAGE tables to NSE or archive
+  Wrong answers candidates give: Run forced MERGE DELTA on every table hourly via cron; Convert BILLING.INVOICE_LINES to Row Store
+Best stakeholder communication: Update billing stakeholders that the delta backlog is merged and performance is restored, and propose a change window to partition the 1.42B-row table proactively
+  Wrong answers candidates give: Tell the team to stop inserting invoices until next quarter; Close the alert without planning partitioning
+Ideal sequence:
+  1. Query M_DELTA_MERGE_STATISTICS to read the exact OOM failure message
+  2. Inspect M_CS_TABLES: 95 GB unpartitioned Main Store (PART_ID=0) and 1.42B rows (approaching 2B risk too)
+  3. Check M_SERVICE_MEMORY: only 61.8 GB free vs ~105 GB needed for Main1 + Main2 coexistence
+  4. Avoid blindly running MERGE DELTA OF under tight RAM or disabling mergedog
+  5. Free safe RAM by unloading confirmed cold ETL_STAGE tables, then run a controlled merge
+  6. Verify DELTA_MB drops in M_CS_TABLES and plan partitioning to shrink future merge peaks and stay far below 2B rows
+Model interview narrative: First, I triaged the billing slowdown and preserved evidence before touching anything. M_DELTA_MERGE_STATISTICS showed auto merges failing with memory allocation errors, and M_CS_TABLES revealed BILLING.INVOICE_LINES was an unpartitioned 95 GB Main Store with 1.42 billion rows and a 26.8 GB delta. Checking M_SERVICE_MEMORY showed only 61.8 GB of free headroom - far below the ~105 GB needed while Main1 and Main2 coexist during a merge. I avoided running a blind forced merge during peak load, which would have triggered production OOMs. Instead, I verified 86 GB of truly cold historical staging tables in ETL_STAGE, unloaded them cleanly to create safe headroom, and executed a controlled merge. After confirming DELTA_MB dropped to 12 MB and billing queries recovered, I updated stakeholders and opened a change request to partition INVOICE_LINES so future merges run per partition and we stay well clear of the 2-billion-row wall.
+
+========================================================================
+INCIDENT inc_s2_3: Lock-Wait Pile-Up Plus Climbing MVCC Versions on Tenant PRD (stage 2, Core Internals)
+========================================================================
+Opening scenario: At 3:20 PM, 34 ERP sessions hang trying to update table FIN.GL_POSTINGS, and Cockpit simultaneously warns of high MVCC version counts driving 70 GB of unexpected RAM growth since morning.
+
+Evidence checks the candidate can ask for:
+- Check: Trace blocking chain in M_BLOCKED_TRANSACTIONS (KEY CHECK)
+  Command: SELECT TOP 10 BLOCKED_CONNECTION_ID, LOCK_OWNER_CONNECTION_ID, LOCK_TYPE, LOCK_MODE, WAITING_OBJECT_NAME, BLOCKED_TIME FROM M_BLOCKED_TRANSACTIONS ORDER BY BLOCKED_TIME ASC;
+  Illustrative output:
+    BLOCKED_CONN | LOCK_OWNER_CONN | LOCK_TYPE  | LOCK_MODE | WAITING_OBJECT_NAME | BLOCKED_TIME
+    410221       | 398104          | RECORD_LOCK| EXCLUSIVE | GL_POSTINGS         | 15:08:11
+    410229       | 398104          | RECORD_LOCK| EXCLUSIVE | GL_POSTINGS         | 15:08:14
+    (34 connections all blocked directly or indirectly by root connection 398104)
+- Check: Check M_MVCC_OVERVIEW and oldest transaction in M_TRANSACTIONS (KEY CHECK)
+  Command: SELECT CONNECTION_ID, TRANSACTION_ID, START_TIME, TRANSACTION_STATUS, MIN_MVCC_SNAPSHOT_TIMESTAMP FROM M_TRANSACTIONS WHERE MIN_MVCC_SNAPSHOT_TIMESTAMP > 0 ORDER BY START_TIME ASC;
+  Illustrative output:
+    CONNECTION_ID | TRANSACTION_ID | START_TIME          | TRANSACTION_STATUS | MIN_MVCC_SNAPSHOT_TIMESTAMP
+    398104        | 884210         | 2026-12-19 09:12:04 | ACTIVE             | 9421004551
+    (M_MVCC_OVERVIEW: NUM_VERSIONS = 48,920,100 - GC blocked since 09:12:04)
+- Check: Inspect root connection 398104 in M_CONNECTIONS and M_SERVICE_THREADS (KEY CHECK)
+  Command: SELECT CONNECTION_ID, USER_NAME, CLIENT_HOST, CONNECTION_STATUS, IDLE_TIME FROM M_CONNECTIONS WHERE CONNECTION_ID = 398104;
+  Illustrative output:
+    CONNECTION_ID | USER_NAME   | CLIENT_HOST     | CONNECTION_STATUS | IDLE_TIME(ms)
+    398104        | SUPPORT_DEV | laptop-dev-19   | IDLE              | 21400000 (5.9 hours)
+    (No active SQL thread running; uncommitted UPDATE on 4 rows left open in SQL console with auto-commit OFF.)
+
+Possible actions and what happens:
+- Action: Run ALTER SYSTEM CANCEL SESSION '398104' -> PARTIAL
+  Effect: CANCEL SESSION had no effect: connection 398104 is IDLE (no SQL statement currently executing), so its uncommitted transaction still holds the record lock and pins MVCC GC.
+- Action: Disconnect 10 of the blocked ERP sessions to relieve pressure -> WORSENED
+  Effect: Disconnecting blocked ERP victims disrupted business users without touching root blocker 398104; new sessions immediately queued behind 398104 again.
+- Action: Confirm with owner/app lead and run ALTER SYSTEM DISCONNECT SESSION '398104' -> RESOLVED
+  Effect: Connection 398104 disconnected and rolled back its 4 uncommitted rows in <1 second. All 34 ERP sessions unblocked immediately and MVCC GC began reclaiming the 48.9M versions.
+
+Root cause: An abandoned idle SQL console session (398104) with auto-commit OFF held an open 4-row UPDATE lock and pinned MIN_MVCC_SNAPSHOT_TIMESTAMP for 6 hours
+  Wrong answers candidates give: Row Store fragmentation crashed the lock manager; Delta merge locked the table exclusively for 6 hours; Read-only SELECT queries placed shared read locks on GL_POSTINGS
+Best prevention: Configure idle_connection_timeout / transaction timeout guardrails, revoke ad-hoc write access for non-break-glass users on PRD, and alert on long-running MVCC snapshots
+  Wrong answers candidates give: Enable READ UNCOMMITTED isolation level in HANA; Disable MVCC garbage collection during business hours
+Best stakeholder communication: Confirm to finance and ERP teams that all 34 blocked sessions cleared, MVCC memory is dropping, and initiate a governance review of ad-hoc PRD SQL sessions
+  Wrong answers candidates give: Restart tenant PRD tonight just in case; Blame the ERP application without mentioning session 398104
+Ideal sequence:
+  1. Triage the 34 blocked ERP sessions and memory alert as a potential single root cause
+  2. Trace M_BLOCKED_TRANSACTIONS to root LOCK_OWNER_CONNECTION_ID 398104
+  3. Correlate 398104 in M_TRANSACTIONS and M_MVCC_OVERVIEW (pinning MIN_MVCC_SNAPSHOT_TIMESTAMP for 6 hours)
+  4. Inspect M_CONNECTIONS to see 398104 is IDLE with only 4 uncommitted rows (fast rollback) and understand why CANCEL SESSION will not clear an idle session
+  5. Coordinate approval and run ALTER SYSTEM DISCONNECT SESSION '398104'
+  6. Verify M_BLOCKED_TRANSACTIONS drops to 0, MVCC version count falls, and tighten PRD ad-hoc write/idle timeout controls
+Model interview narrative: First, I triaged the blast radius: 34 ERP sessions blocked on GL_POSTINGS alongside a 70 GB MVCC version spike. I preserved evidence with cheap read-only checks: M_BLOCKED_TRANSACTIONS traced every waiting session back to a single root lock owner, connection 398104. Querying M_TRANSACTIONS and M_MVCC_OVERVIEW proved that same connection had held an open snapshot since 9:12 AM, blocking MVCC garbage collection across the tenant. Checking M_CONNECTIONS showed 398104 was an idle developer SQL console with auto-commit off and only four uncommitted rows, so rollback would be instant and CANCEL SESSION would not help because no query was actively running. After quick sign-off with the app lead, I ran ALTER SYSTEM DISCONNECT SESSION '398104', verified the lock queue cleared and MVCC version counts began dropping immediately, notified stakeholders, and recommended idle-timeout guardrails and stricter PRD write privileges.
+
+========================================================================
+INCIDENT inc_s3_1: Indexserver Out-Of-Memory Errors During Month-End Close (stage 3, Memory, CPU, Disk & Resources)
+========================================================================
+Opening scenario: At 4:15 PM during month-end close, multiple ERP sessions on tenant PRD (512 GB host, 480 GB allocation limit) fail with 'Allocation failed; $size$=1048576'. A developer demands you immediately raise global_allocation_limit to 512 GB.
+
+Evidence checks the candidate can ask for:
+- Check: Check M_SERVICE_MEMORY and M_HOST_RESOURCE_UTILIZATION (KEY CHECK)
+  Command: SELECT SERVICE_NAME, ROUND(TOTAL_MEMORY_USED_SIZE/1024/1024/1024,1) AS USED_GB, ROUND(EFFECTIVE_ALLOCATION_LIMIT/1024/1024/1024,1) AS LIMIT_GB FROM M_SERVICE_MEMORY WHERE SERVICE_NAME='indexserver';
+  Illustrative output:
+    SERVICE_NAME | USED_GB | LIMIT_GB
+    indexserver  | 474.8   | 480.0   (Physical host RAM: 512 GB; OS headroom: 32 GB)
+- Check: Inspect top heap allocators in M_HEAP_MEMORY (KEY CHECK)
+  Command: SELECT TOP 5 CATEGORY, ROUND(EXCLUSIVE_SIZE_IN_USE/1024/1024/1024,1) AS USED_GB FROM M_HEAP_MEMORY ORDER BY EXCLUSIVE_SIZE_IN_USE DESC;
+  Illustrative output:
+    CATEGORY                                   | USED_GB
+    Pool/JoinEvaluator/JECreateNTuple          | 238.4
+    Pool/ColumnStore/Main                      | 172.1
+    Pool/RowEngine/Version                     | 1.2
+- Check: Read OOM dump header and top allocators in cdtrace (KEY CHECK)
+  Command: head -n 35 /usr/sap/PRD/HDB00/hana01/trace/DB_PRD/indexserver_*.rtedump.*.oom.trc
+  Illustrative output:
+    REASON: Process/Global allocation limit reached (480 GB)
+    FAILING_ALLOCATION: 1 MB by ERP_USER (SELECT * FROM T001 WHERE BUKRS='1000') [VICTIM]
+    TOP_ALLOCATOR: Pool/JoinEvaluator/JECreateNTuple = 238.4 GB
+- Check: Find the active memory-hogging query in M_ACTIVE_STATEMENTS (KEY CHECK)
+  Command: SELECT CONNECTION_ID, USER_NAME, ROUND(ALLOCATED_MEMORY_SIZE/1024/1024/1024,1) AS MEM_GB, LEFT(STATEMENT_STRING, 70) AS SQL_TXT FROM M_ACTIVE_STATEMENTS ORDER BY ALLOCATED_MEMORY_SIZE DESC;
+  Illustrative output:
+    CONNECTION_ID | USER_NAME  | MEM_GB | SQL_TXT
+    501922        | ADHOC_BI   | 236.9  | SELECT * FROM ACDOCA a CROSS JOIN BSEG b WHERE ...
+    502108        | ERP_BATCH  | 0.4    | INSERT INTO BKPF ...
+
+Possible actions and what happens:
+- Action: Raise global_allocation_limit to 512 GB to match full host RAM -> WORSENED
+  Effect: Removing OS headroom starved Linux; the OS OOM Killer abruptly terminated hdbindexserver, causing a full production crash during month-end close.
+- Action: Restart tenant PRD indexserver immediately -> WORSENED
+  Effect: Restart dropped all in-flight month-end ERP transactions and left ADHOC_BI uncapped, so the same query ran again 10 minutes later.
+- Action: Coordinate with owner to run ALTER SYSTEM CANCEL SESSION '501922', then enable resource tracking + Workload Class cap for ADHOC_BI -> RESOLVED
+  Effect: Canceling session 501922 immediately freed 236.9 GB in Pool/JoinEvaluator. Indexserver Used Memory dropped to 238 GB and month-end ERP postings resumed cleanly.
+
+Root cause: An uncapped ad-hoc Cartesian join by ADHOC_BI (conn 501922) consumed 237 GB in Pool/JoinEvaluator, pushing PRD into a global OOM where ERP_USER was only the victim
+  Wrong answers candidates give: MVCC garbage collection stalled on Row Store; ERP_USER's 1 MB lookup on T001 had a memory leak; global_allocation_limit was set far too low at 480 GB on a 512 GB host
+Best prevention: Enable resource_tracking (enable_tracking=on, memory_tracking=on), set a global statement_memory_limit, and bind ADHOC_BI to a bounded Workload Class
+  Wrong answers candidates give: Disable OOM dump writing in global.ini; Set global_allocation_limit to 100% of physical RAM
+Best stakeholder communication: Confirm to finance and ERP teams that the runaway BI query was canceled, 237 GB RAM is freed, month-end postings are succeeding, and statement memory caps are being enforced
+  Wrong answers candidates give: Tell finance that ERP_USER broke the database with a 1 MB query; Close the incident without implementing statement_memory_limit
+Ideal sequence:
+  1. Triage month-end impact and push back immediately on raising global_allocation_limit to 100% of host RAM (Linux OOM killer danger)
+  2. Preserve the OOM dump in cdtrace and check M_SERVICE_MEMORY (474.8 / 480 GB)
+  3. Inspect M_HEAP_MEMORY and OOM dump Top Allocators to separate victim (ERP_USER 1 MB) from culprit (Pool/JoinEvaluator 238 GB)
+  4. Locate active session 501922 (ADHOC_BI) in M_ACTIVE_STATEMENTS
+  5. Coordinate and run ALTER SYSTEM CANCEL SESSION '501922' without restarting PRD
+  6. Verify Used Memory drops and ERP postings succeed, then enforce resource_tracking, statement_memory_limit, and Workload Classes
+Model interview narrative: First, I triaged the month-end OOM errors and pushed back firmly against raising global_allocation_limit to full host RAM, because starving Linux invites the OS OOM Killer to crash indexserver. I preserved evidence by checking M_SERVICE_MEMORY, M_HEAP_MEMORY, M_ACTIVE_STATEMENTS, and reading the OOM dump in cdtrace. Separating victim from culprit was decisive: ERP_USER's 1 MB lookup was only the victim failing on a global allocation limit, while Pool/JoinEvaluator held 238 GB from an uncapped ad-hoc cross join on connection 501922 by ADHOC_BI. Instead of restarting PRD and disrupting live postings, I coordinated with the owner and ran ALTER SYSTEM CANCEL SESSION '501922', freeing 237 GB immediately. After verifying Used Memory returned to healthy headroom and finance postings resumed cleanly, I updated stakeholders and put permanent guardrails in place: verified resource_tracking is on, configured statement_memory_limit, and mapped ad-hoc reporting users to a bounded Workload Class.
+
+========================================================================
+INCIDENT inc_s3_2: Monday 9 AM Slowdown From Overnight Column Unloads (stage 3, Memory, CPU, Disk & Resources)
+========================================================================
+Opening scenario: Every Monday and Tuesday at 9 AM, business dashboards on tenant PRD crawl for 20 minutes, then run fast for the rest of the day. Overnight ETL volume grew significantly last month.
+
+Evidence checks the candidate can ask for:
+- Check: Query overnight column evictions in M_CS_UNLOADS (KEY CHECK)
+  Command: SELECT TOP 10 UNLOAD_TIME, SCHEMA_NAME, TABLE_NAME, REASON FROM M_CS_UNLOADS WHERE REASON='LOW MEMORY' ORDER BY UNLOAD_TIME DESC;
+  Illustrative output:
+    UNLOAD_TIME         | SCHEMA_NAME | TABLE_NAME    | REASON
+    2026-12-19 03:42:11 | SALES       | ORDERS_ACTIVE | LOW MEMORY
+    2026-12-19 03:42:14 | SALES       | CUST_MASTER   | LOW MEMORY
+    (412 hot column unloads between 03:30 and 04:15 during overnight ETL)
+- Check: Find largest column tables in M_CS_TABLES (KEY CHECK)
+  Command: SELECT TOP 5 SCHEMA_NAME, TABLE_NAME, RECORD_COUNT, ROUND(MEMORY_SIZE_IN_TOTAL/1024/1024/1024,1) AS GB FROM M_CS_TABLES ORDER BY MEMORY_SIZE_IN_TOTAL DESC;
+  Illustrative output:
+    SCHEMA_NAME | TABLE_NAME      | RECORD_COUNT | GB
+    SALES       | ORDER_HIST_5YR  | 920000000    | 198.5  (reads touch only last 90 days)
+    SALES       | ORDERS_ACTIVE   | 145000000    | 44.2
+    SALES       | CUST_MASTER     | 12000000     | 8.6
+- Check: Check existing Workload Classes and Mappings for ETL_USER (KEY CHECK)
+  Command: SELECT * FROM WORKLOAD_MAPPINGS WHERE USER_NAME='ETL_USER';
+  Illustrative output:
+    (0 rows returned - ETL_USER runs with uncapped statement memory and full priority)
+
+Possible actions and what happens:
+- Action: Schedule a nightly HDB restart at 6 AM to keep memory clean -> WORSENED
+  Effect: Restarting HANA empties all Column Store tables from RAM, making EVERY single morning experience heavy lazy reload slowness.
+- Action: Convert SALES.ORDER_HIST_5YR to Row Store so it never unloads -> WORSENED
+  Effect: Row Store lacks columnar compression and stays permanently pinned in RAM at startup, tripling memory consumption and crashing startups.
+- Action: Range-partition ORDER_HIST_5YR by month with old partitions page-loadable (NSE) and map ETL_USER to a bounded Workload Class -> RESOLVED
+  Effect: Moving warm 5-year history partitions to NSE freed ~175 GB of hot RAM and the Workload Class capped overnight ETL working sets; morning LOW MEMORY unloads dropped to zero.
+
+Root cause: Uncapped overnight ETL plus a 198.5 GB warm 5-year history table pushed RAM past limit, forcing LOW MEMORY LRU unloads of hot tables that reloaded lazily at 9 AM
+  Wrong answers candidates give: hdbcompileserver was stopped overnight; Network latency between dashboards and HANA spikes only at 9 AM; Savepoints run only on Monday mornings
+Best prevention: Monitor M_CS_UNLOADS daily, enforce Workload Classes for batch/ETL users, and maintain an NSE warm-tiering policy for historical partitions
+  Wrong answers candidates give: Ban overnight ETL permanently; Enable PRELOAD=TRUE on all tables including 5-year cold archives
+Best stakeholder communication: Share the M_CS_UNLOADS evidence with BI and ETL leads, confirm warm NSE tiering + ETL Workload Class eliminated morning reloads without deleting any history
+  Wrong answers candidates give: Blame the dashboard UI team without checking M_CS_UNLOADS; Tell dashboard users to wait until 9:30 AM every morning
+Ideal sequence:
+  1. Recognize slow-then-fast mornings as the classic LRU column unload + lazy reload signature
+  2. Verify overnight REASON='LOW MEMORY' evictions in M_CS_UNLOADS
+  3. Identify top RAM whale (198.5 GB 5-year history table) in M_CS_TABLES
+  4. Verify overnight ETL runs uncapped in WORKLOAD_MAPPINGS
+  5. Avoid nightly restarts or Row Store conversion; range-partition history and mark old partitions page-loadable with NSE
+  6. Create a Workload Class + Mapping for ETL_USER and verify morning M_CS_UNLOADS drops to zero
+Model interview narrative: First, I triaged the Monday 9 AM pattern - slow on the first dashboard run, then fast afterward is the classic signature of overnight LRU column evictions followed by lazy reloads. I preserved evidence in M_CS_UNLOADS and confirmed over 400 LOW MEMORY unloads of hot tables during the 3:30 AM ETL window. Querying M_CS_TABLES revealed a 198.5 GB five-year order-history table hogging hot RAM even though queries only touch the last 90 days, while WORKLOAD_MAPPINGS showed ETL_USER ran completely uncapped. I rejected destructive options like nightly restarts or moving data to Row Store. Instead, under change control, we range-partitioned the history table by month, moved older partitions to Native Storage Extension page-loadable storage without deleting business history, and mapped ETL_USER to a bounded Workload Class. Afterward, morning unloads dropped to zero and 9 AM dashboard latency stabilized.
+
+========================================================================
+INCIDENT inc_s3_3: /hana/data 95% Full During Peak Hours After Data Archiving (stage 3, Memory, CPU, Disk & Resources)
+========================================================================
+Opening scenario: At 1:40 PM, an alert fires that /hana/data on host hana01 is 95% full (1.9 TB / 2.0 TB). The application team notes they archived and deleted 450 GB last week and asks you to run ALTER SYSTEM RECLAIM DATAVOLUME right now.
+
+Evidence checks the candidate can ask for:
+- Check: Check OS filesystem utilization and stray files on /hana/data (KEY CHECK)
+  Command: df -h /hana/data && ls -lh /hana/data/PRD/mnt00001/hdb00003/
+  Illustrative output:
+    /hana/data: Size 2.0T, Used 1.90T (95%), Avail 102G
+    datavolume_0000.dat: 1.90T (no stray backup or dump files in /hana/data)
+- Check: Compare USED_SIZE vs TOTAL_SIZE in M_VOLUME_FILES (KEY CHECK)
+  Command: SELECT HOST, PORT, FILE_TYPE, ROUND(USED_SIZE/1024/1024/1024,1) AS USED_GB, ROUND(TOTAL_SIZE/1024/1024/1024,1) AS ALLOC_GB FROM M_VOLUME_FILES WHERE FILE_TYPE='DATA';
+  Illustrative output:
+    HOST   | PORT  | FILE_TYPE | USED_GB | ALLOC_GB
+    hana01 | 30003 | DATA      | 1340.0  | 1945.6   (Reclaimable internal free space: ~605 GB)
+- Check: Check for unclosed storage snapshots in M_SNAPSHOTS and savepoint health (KEY CHECK)
+  Command: SELECT * FROM M_SNAPSHOTS;
+  Illustrative output:
+    (0 active internal data snapshots blocking page reuse; daytime savepoints flushing 4 GB every 5 min under heavy OLTP load)
+
+Possible actions and what happens:
+- Action: Run ALTER SYSTEM RECLAIM DATAVOLUME 'hana01:30003' 105 DEFRAGMENT right now at 1:45 PM -> WORSENED
+  Effect: Heavy daytime defragmentation I/O stalled savepoint critical phases to 25 seconds during peak orders, and shrinking to 105% caused immediate file re-expansion.
+- Action: Truncate datavolume_0000.dat from Linux shell -> WORSENED
+  Effect: Touching persistence files from Linux instantly corrupted the data volume and crashed PRD.
+- Action: Request online storage expansion on /hana/data for immediate safety, then schedule RECLAIM DATAVOLUME 'hana01:30003' 120 DEFRAGMENT in tonight's low-I/O window -> RESOLVED
+  Effect: Storage expanded /hana/data online by 300 GB in 2 minutes (dropping usage to 82% with zero savepoint impact); planned off-peak RECLAIM DATAVOLUME at 120% later shrank datavolume_0000.dat to 1.61 TB cleanly.
+
+Root cause: HANA data volumes do not auto-shrink on the OS after row deletions; 605 GB of deleted archive pages remained reusable inside the 1.9 TB file while daytime traffic made immediate defragmentation risky
+  Wrong answers candidates give: A stray complete backup was written inside /hana/data; Row Store fragmentation filled /hana/data; An active storage snapshot locked all 1.9 TB permanently
+Best prevention: Set tiered /hana/data alerts (75%/85%) and pair major data-archiving runbooks with a planned off-peak RECLAIM DATAVOLUME at 120% headroom
+  Wrong answers candidates give: Disable savepoints whenever /hana/data exceeds 90%; Run RECLAIM DATAVOLUME at 100% every afternoon at 2 PM
+Best stakeholder communication: Explain to app and infra leads why /hana/data stayed at 95% post-archiving, confirm online expansion removed immediate outage risk, and communicate tonight's planned reclamation window
+  Wrong answers candidates give: Run defragmentation silently during peak orders without warning anyone; Tell the app team their archiving job failed
+Ideal sequence:
+  1. Triage the urgent risk of /hana/data hitting 100% and failing savepoints
+  2. Check df -h and directory listing to rule out stray files
+  3. Query M_VOLUME_FILES to confirm USED_SIZE (1340 GB) vs TOTAL_SIZE (1945 GB) and check M_SNAPSHOTS
+  4. Push back on running heavy RECLAIM DATAVOLUME during peak business hours or using an overly tight 105% buffer
+  5. Use zero-downtime online XFS/LUN expansion for immediate safety, then run RECLAIM DATAVOLUME ... 120 DEFRAGMENT off-peak
+  6. Verify df -h and savepoint latency, and add RECLAIM DATAVOLUME to archiving runbooks
+Model interview narrative: First, I triaged the risk: if /hana/data reaches 100 percent, savepoints will fail and take PRD down. I ran cheap read-only checks - df -h ruled out stray files, M_SNAPSHOTS confirmed no stuck data snapshot, and M_VOLUME_FILES showed USED_SIZE was 1,340 GB inside a 1,945 GB allocated file because HANA does not automatically shrink data volumes after archiving. Even though ~605 GB was reclaimable, I pushed back on running ALTER SYSTEM RECLAIM DATAVOLUME during peak afternoon orders because its heavy page-moving I/O can stall savepoints. As the least destructive immediate fix, I had infrastructure expand the XFS /hana/data filesystem online to restore safe headroom immediately, then scheduled RECLAIM DATAVOLUME with a 120 percent buffer during tonight's quiet window. Finally, I verified disk usage and savepoint health, updated stakeholders, and added planned off-peak reclamation to our archiving runbook.
+
+========================================================================
+INCIDENT inc_s4_1: Log Volume 91% Full at 2 AM - Automatic Log Backups Failing for 6 Hours (stage 4, Backup, Recovery & Data Protection)
+========================================================================
+Opening scenario: At 2:10 AM, pager alert fires for tenant PRD on host hana01: '/hana/log is 91% full and climbing. Automatic log backups have failed for the past 6 hours.' Users are mostly asleep now, but morning batch starts at 4:00 AM.
+
+Evidence checks the candidate can ask for:
+- Check: Query recent failures in M_BACKUP_CATALOG (KEY CHECK)
+  Command: SELECT TOP 8 ENTRY_ID, ENTRY_TYPE_NAME, STATE_NAME, SYS_START_TIME, MESSAGE FROM M_BACKUP_CATALOG ORDER BY SYS_START_TIME DESC;
+  Illustrative output:
+    ENTRY_ID      | ENTRY_TYPE_NAME      | STATE_NAME | SYS_START_TIME      | MESSAGE
+    1734599201440 | log backup           | failed     | 2026-12-19 02:04:11 | [447] backup could not be completed: No space left on device (/hana/backup/log)
+    1734598301210 | log backup           | failed     | 2026-12-19 01:49:10 | [447] backup could not be completed: No space left on device (/hana/backup/log)
+    1734510000100 | complete data backup | successful | 2026-12-18 01:00:05 | (Anchor backup 25h old; older 45-day backups still on share)
+- Check: Check redo log segment states in M_LOG_SEGMENTS (KEY CHECK)
+  Command: SELECT STATE, COUNT(*) AS SEGMENTS, ROUND(SUM(TOTAL_SIZE)/1024/1024/1024,1) AS GB FROM M_LOG_SEGMENTS GROUP BY STATE;
+  Illustrative output:
+    STATE     | SEGMENTS | GB
+    Truncated | 88       | 88.0  (waiting for log backup)
+    Writing   | 1        | 1.0
+    Free      | 0        | 0.0
+- Check: Check OS filesystems for /hana/log and /hana/backup (KEY CHECK)
+  Command: df -h /hana/log /hana/backup
+  Illustrative output:
+    /hana/log    : Size 100G, Used 91G (91%), Avail 9.0G
+    /hana/backup : Size 4.0T, Used 4.0T (100%), Avail 0G (45 days of unpruned backups; retention policy is 14 days)
+- Check: Verify log_mode and backup config in M_INIFILE_CONTENTS
+  Command: SELECT KEY, VALUE FROM M_INIFILE_CONTENTS WHERE KEY IN ('log_mode','enable_auto_log_backup','basepath_logbackup');
+  Illustrative output:
+    KEY                    | VALUE
+    log_mode               | normal
+    enable_auto_log_backup | yes
+    basepath_logbackup     | /hana/backup/log
+
+Possible actions and what happens:
+- Action: Set log_mode = overwrite in global.ini so log segments recycle immediately -> WORSENED
+  Effect: Switching PRD to log_mode=overwrite broke the Point-in-Time Recovery chain and left production without log protection until a fresh complete backup runs.
+- Action: Run rm -f /hana/log/PRD/mnt00001/hdb00003/logsegment_* from Linux -> WORSENED
+  Effect: Manually deleting active redo log segments on Linux corrupted persistence immediately and crashed tenant PRD.
+- Action: Restart tenant PRD indexserver to clear memory and logs -> WORSENED
+  Effect: Restart destroyed nothing in /hana/backup, forced a lengthy redo replay, and /hana/log kept filling right back toward 100%.
+- Action: Identify the oldest complete backup ID within 14-day retention in M_BACKUP_CATALOG, run BACKUP CATALOG DELETE FOR PRD ALL BEFORE BACKUP_ID <id> COMPLETE, verify log backups resume and /hana/log drains -> RESOLVED
+  Effect: Catalog-driven cleanup freed 2.4 TB on /hana/backup while keeping the 14-day recovery chain intact. Automatic log backups resumed within 2 minutes, segments turned Free, and /hana/log drained from 91% to 12%.
+
+Root cause: Missing backup catalog housekeeping allowed 45 days of old backups to fill /hana/backup to 100%, blocking automatic log backups and preventing /hana/log segments from freeing
+  Wrong answers candidates give: Savepoints stopped running 6 hours ago; hdbnameserver crashed and restarted; log_backup_timeout_s was set too short
+Best prevention: Schedule automated BACKUP CATALOG DELETE ... COMPLETE aligned with 14-day retention and add 75%/85% free-space alerting on /hana/backup
+  Wrong answers candidates give: Move PRD permanently to log_mode = overwrite; Disable enable_auto_log_backup during night hours
+Best stakeholder communication: Post morning status update confirming /hana/backup was cleaned per retention policy, automatic log backups resumed, /hana/log drained safely to 12%, and PITR continuity remained unbroken
+  Wrong answers candidates give: Close the pager ticket without confirming whether segments reclaimed; Tell operations to double /hana/log without fixing /hana/backup cleanup
+Ideal sequence:
+  1. Triage the imminent write-freeze risk on /hana/log at 91% full
+  2. Query M_BACKUP_CATALOG and M_LOG_SEGMENTS to prove 88 Truncated segments are blocked by 'No space left on device (/hana/backup/log)'
+  3. Run df -h to confirm /hana/backup is 100% full with 45 days of unpruned backups vs 14-day policy
+  4. Refuse log_mode=overwrite, Linux rm on /hana/log, and blind indexserver restarts
+  5. Use BACKUP CATALOG DELETE ALL BEFORE BACKUP_ID <14d_complete_anchor> COMPLETE to free space safely without breaking catalog consistency
+  6. Verify new log backups succeed in M_BACKUP_CATALOG, confirm /hana/log drains (using ALTER SYSTEM RECLAIM LOG if excess Free segments linger), and add upstream backup-share alerting
+Model interview narrative: First, I triaged the 2 AM alert as an imminent write-freeze risk because a 100 percent full log volume halts all writes. I preserved evidence with cheap read-only checks: M_BACKUP_CATALOG showed 6 hours of log backups failing with 'No space left on device' on /hana/backup/log, M_LOG_SEGMENTS showed 88 segments stuck in Truncated state waiting for backup, and df -h confirmed /hana/backup was 100 percent full with 45 days of unpruned backups against our 14-day retention policy. I refused dangerous shortcuts like switching to log_mode=overwrite, deleting files from /hana/log, or restarting indexserver. Instead, I anchored on the oldest complete backup inside our 14-day retention window and ran BACKUP CATALOG DELETE FOR PRD ALL BEFORE BACKUP_ID <id> COMPLETE, freeing 2.4 TB while keeping both the backup catalog and active recovery chain intact. I verified new log backups succeeded in M_BACKUP_CATALOG and watched /hana/log drain to 12 percent before closing, then updated stakeholders and added scheduled retention pruning plus free-space alerts on /hana/backup.
+
+========================================================================
+INCIDENT inc_s4_2: Accidental Unfiltered DELETE on PRD Pricing Table at 11:00 AM IST (stage 4, Backup, Recovery & Data Protection)
+========================================================================
+Opening scenario: At 11:06 AM IST (05:36 AM UTC), a support engineer accidentally ran DELETE FROM PRICING.RATE_MASTER without a WHERE clause on tenant PRD at 11:00 AM IST (05:30 AM UTC). Business leads demand an immediate in-place rollback of PRD.
+
+Evidence checks the candidate can ask for:
+- Check: Assess blast radius with ERP/business leads and audit log (KEY CHECK)
+  Command: SELECT COUNT(*) AS ORDERS_SINCE_1100 FROM SALES.ORDERS WHERE CREATED_AT >= '2026-12-19 05:30:00';
+  Illustrative output:
+    ORDERS_SINCE_1100: 1,420 valid customer orders posted across other modules since 11:00 AM IST.
+    Only table PRICING.RATE_MASTER (180,000 rows, 45 MB) was deleted; no other tables corrupted.
+- Check: Pre-flight check backup chain with hdbbackupdiag --check (KEY CHECK)
+  Command: hdbbackupdiag -d /hana/backup/log/DB_PRD --check -u '2026-12-19 05:29:00'
+  Illustrative output:
+    Target time (UTC): 2026-12-19 05:29:00
+    Complete data backup + 11 log backups verified PRESENT and READABLE.
+    (Target sandbox tenant REC_TMP on same HANA revision is available and stopped.)
+- Check: Verify database UTC time vs local IST time (KEY CHECK)
+  Command: SELECT CURRENT_UTCTIMESTAMP, CURRENT_TIMESTAMP FROM DUMMY;
+  Illustrative output:
+    CURRENT_UTCTIMESTAMP: 2026-12-19 05:38:12 (UTC)
+    CURRENT_TIMESTAMP   : 2026-12-19 11:08:12 (IST, UTC+5:30)
+    (Reminder: RECOVER UNTIL TIMESTAMP is always interpreted as UTC.)
+
+Possible actions and what happens:
+- Action: Stop PRD immediately and run RECOVER DATABASE FOR PRD UNTIL TIMESTAMP '2026-12-19 10:59:00' (forgetting UTC conversion) -> WORSENED
+  Effect: Passing 10:59 AM IST as UTC told HANA to recover into the future (replaying all logs including the 05:30 UTC DELETE!), wasting 25 minutes of P1 downtime while losing 1,420 valid orders.
+- Action: Get business approval to run PITR to '2026-12-19 05:29:00' UTC into isolated tenant REC_TMP, export PRICING.RATE_MASTER, and import it cleanly back into PRD -> RESOLVED
+  Effect: REC_TMP restored cleanly to 05:29:00 UTC (10:59 AM IST). All 180,000 rows of PRICING.RATE_MASTER were exported and imported back into PRD with ZERO downtime and ZERO loss of the 1,420 valid customer orders.
+- Action: Run HDB stop && HDB start hoping uncommitted rows return -> WORSENED
+  Effect: The DELETE was already committed; crash/clean restart replayed the committed DELETE and only added unnecessary downtime.
+
+Root cause: A committed human DELETE cleared one 45 MB table while 1,420 valid orders posted afterward; isolated-tenant PITR (in verified UTC) + table export/import avoided full PRD rollback and data loss
+  Wrong answers candidates give: A HANA software bug dropped PRICING.RATE_MASTER; Storage snapshot corrupted /hana/data; Automatic log backups failed at 11:00 AM
+Best prevention: Revoke ad-hoc write/DELETE privileges from support users on PRD, require change-controlled scripts with row-count guards, and document the UTC conversion step in the PITR runbook
+  Wrong answers candidates give: Switch PRD to log_mode=overwrite; Disable all backups during daytime
+Best stakeholder communication: Confirm to business leads that all 180,000 pricing rows were verified restored in PRD without losing the 1,420 orders posted after 11:00 AM, and open a privilege-hardening follow-up
+  Wrong answers candidates give: Tell business all 1,420 orders had to be wiped; Close the ticket without having the pricing owner validate row counts
+Ideal sequence:
+  1. Triage blast radius: confirm only PRICING.RATE_MASTER (45 MB) was hit while 1,420 valid orders posted since 11:00 AM IST
+  2. Check database UTC vs IST time (05:29:00 UTC = 10:59:00 IST) so RECOVER UNTIL TIMESTAMP is exact
+  3. Pre-validate the backup chain offline with hdbbackupdiag --check before touching any database
+  4. Propose the least destructive fix: PITR into an isolated tenant REC_TMP + export/import PRICING.RATE_MASTER back to PRD instead of rolling back all of PRD in place
+  5. Have the business owner verify restored pricing rows in PRD
+  6. Revoke ad-hoc production DELETE privileges and update PITR runbooks with explicit UTC checks
+Model interview narrative: First, I triaged the exact blast radius instead of blindly rolling back all of PRD: only one 45 MB table, PRICING.RATE_MASTER, had been deleted, while 1,420 valid orders had already posted in other modules since 11:00 AM IST. I verified database UTC time versus IST so we would not fall into the classic UTC-vs-local-time trap, confirming 10:59 AM IST equals 05:29:00 UTC. Next, I ran hdbbackupdiag --check to verify the complete backup plus all 11 log backups up to 05:29:00 UTC were readable before acting. Because an in-place PRD rollback would wipe 1,420 valid orders and take all of PRD offline, I proposed the least destructive fix to business leads: recover PRD's backup to 05:29:00 UTC into an isolated recovery tenant, export the intact 180,000-row pricing table, and import it back into PRD. After the pricing owner validated row counts and application tests passed, I communicated full recovery and initiated a security review to revoke ad-hoc production DELETE privileges.
+
+========================================================================
+INCIDENT inc_s4_3: DR Fire Drill Restore Fails With Backint Exit Code 1 & Missing Root Key (stage 4, Backup, Recovery & Data Protection)
+========================================================================
+Opening scenario: During the quarterly DR fire drill, recovering encrypted tenant PRD from backint onto standby DR host hana-dr01 fails with '[110507] Backint exited with exit code 1'. The DR manager asks whether to declare the drill failed.
+
+Evidence checks the candidate can ask for:
+- Check: Inspect HANA backup.log on DR host (KEY CHECK)
+  Command: tail -n 20 /usr/sap/HDP/HDB00/hana-dr01/trace/DB_PRD/backup.log
+  Illustrative output:
+    ERROR RECOVERY RECOVER DATA finished with error: [110507] Backint exited with exit code 1
+    Note: See backint.log for third-party agent output.
+- Check: Inspect third-party vendor backint.log on DR host (KEY CHECK)
+  Command: tail -n 25 /usr/sap/HDP/HDB00/hana-dr01/trace/DB_PRD/backint.log
+  Illustrative output:
+    [VENDOR_BACKINT] ERROR: Client 'hana-dr01' is NOT authorized to read backups owned by source client 'hana-prd01' (PRD@HDP).
+    [VENDOR_BACKINT] Hint: Grant cross-client restore ACL and pass USING SOURCE 'PRD@HDP'.
+- Check: Check backup encryption status and root key availability on DR host (KEY CHECK)
+  Command: ls -lh /hana/shared/keys/PRD_rootkey_backup.rkb && HDB version
+  Illustrative output:
+    Target HDB version: 2.00.079.00 (matches PRD 2.00.079.00)
+    PRD_rootkey_backup.rkb found in DR vault, NOT yet imported into hana-dr01 target instance secure store.
+
+Possible actions and what happens:
+- Action: Declare the DR drill failed immediately without checking backint.log -> WORSENED
+  Effect: Leaving a simple DR ACL + root-key gap undiagnosed means a real disaster would fail for the exact same preventable reason.
+- Action: Disable Backup Encryption on live PRD to avoid root keys -> WORSENED
+  Effect: Violated compliance policy on production and did not even fix the backint cross-client ACL or already-encrypted backups.
+- Action: Grant cross-client read ACL for hana-dr01 on backup server, import PRD_rootkey_backup.rkb into DR target, verify via hdbbackupdiag --check, and rerun RECOVER with USING SOURCE -> RESOLVED
+  Effect: Backint streamed PRD's complete backup + logs cleanly, root key decrypted all pages, and tenant PRD opened on hana-dr01 within the DR RTO target.
+
+Root cause: DR host hana-dr01 lacked cross-client backint read authorization for PRD@HDP and had not yet imported PRD's backup encryption root key backup
+  Wrong answers candidates give: SYSTEMDB was running instead of stopped; All PRD backups on the backup server were corrupted; Target HANA revision was newer than source
+Best prevention: Add pre-flight backint cross-client ACL verification and encrypted root-key vault/import validation to the quarterly DR readiness checklist
+  Wrong answers candidates give: Turn off Backup Encryption across all production systems; Skip DR drills to avoid seeing exit code 1
+Best stakeholder communication: Report DR drill PASS with full transparency on the two pre-requisite gaps discovered (backint ACL + root-key import step) and confirm both are now baked into the DR runbook
+  Wrong answers candidates give: Hide the backint error from the DR report; Blame SAP HANA software for a vendor ACL gap
+Ideal sequence:
+  1. Recognize '[110507] Backint exited with exit code 1' as a generic wrapper and pause before declaring failure
+  2. Read both backup.log and backint.log in cdtrace/DB_PRD to uncover the exact vendor cross-client ACL error
+  3. Check target HANA revision compatibility and confirm PRD's backup encryption root key must be imported onto hana-dr01
+  4. Coordinate with backup infra to grant cross-client read ACL, import PRD_rootkey_backup.rkb, and validate with hdbbackupdiag --check
+  5. Rerun RECOVER DATABASE FOR PRD with USING SOURCE and verify tenant PRD opens cleanly
+  6. Document both gaps in the DR runbook and pre-flight checklist
+Model interview narrative: First, I triaged the drill failure calmly and asked for ten minutes before calling it off, because Backint exit code 1 is a generic wrapper error. I preserved evidence by reading backup.log and backint.log in cdtrace/DB_PRD, which revealed the true vendor failure: DR host hana-dr01 lacked cross-client read authorization for source client hana-prd01. While checking prerequisites, I also verified target HANA version parity and caught a second blocker before it hit us mid-restore: PRD's backup encryption root key backup existed in the DR vault but had not been imported into hana-dr01 yet. I refused unsafe shortcuts like disabling encryption on PRD; instead, we granted the read-only backint cross-client ACL, imported the root key backup into the DR target, verified visibility with hdbbackupdiag --check, and reran RECOVER DATABASE FOR PRD cleanly. Tenant PRD came online within RTO, and I added both backint ACL testing and root-key import verification to our quarterly DR pre-flight runbook.
+

@@ -1,0 +1,663 @@
+SAP HANA DBA STUDY NOTES - STAGE 4: Backup, Recovery & Data Protection
+Covers: Backint, Catalog, PITR & Copy/Move
+Why this stage matters: Every senior DBA interview tests backup chains, log backup failures, catalog loss, and tenant-level point-in-time recovery.
+Source: Godawari's HANA Mastery Studio, https://sensairaka.github.io/Godawaris-Learning-Hub/
+Only verified content is included. Items the app still flags for verification were removed (2 removed from this stage).
+
+========================================================================
+TOPIC s4_types: Backup Types, Storage Snapshots, Backint & Backup Encryption
+========================================================================
+
+Why interviewers ask about Backup Types, Storage Snapshots, Backint & Backup Encryption:
+Backup strategy is tested in virtually every senior SAP HANA DBA interview because recovery guarantees depend on choosing the right backup mix. Interviewers probe incremental vs differential chains, how storage snapshots work safely with HANA, how backint integrates third-party backup tools, and how backup encryption keys are handled during restores.
+
+Key points (Backup Types, Storage Snapshots, Backint & Backup Encryption):
+- Complete, differential (since last complete), incremental (since last backup of any kind), plus continuous log backups.
+- Differentials keep restore chains short; incrementals keep backups small. You trade restore steps for backup size.
+- Storage snapshots are coordinated: create in HANA, snap the storage, then close the snapshot in HANA. FOR FULL SYSTEM only.
+- Encrypted backups are useless without their root keys. Back the keys up separately.
+- .ini files are not in a data backup. Save configuration separately.
+
+Core concepts (Backup Types, Storage Snapshots, Backint & Backup Encryption):
+- SAP HANA supports four core backup categories: Data Backups (Complete, Differential, and Incremental), Log Backups (automatic redo log archiving in log_mode=normal), Data Snapshots (storage-level snapshots coordinated with an internal HANA snapshot savepoint), and Configuration/Topology metadata (ini files are not included inside standard data backups and must be backed up separately).
+- A Complete Data Backup captures the entire payload of all data volumes for a database (SYSTEMDB or a tenant). A Differential Data Backup captures all data pages changed since the last Complete Data Backup (shorter restore chain: complete + latest differential). An Incremental Data Backup captures all data pages changed since the last Data Backup of any type - complete, differential, or incremental (smaller/faster backups, but requires every incremental in the chain during recovery).
+- Backint is SAP HANA's certified third-party backup API/interface. Instead of writing backup files to local NFS/disk (/hana/backup), HANA streams backup payloads directly through a certified backint agent to enterprise backup platforms or cloud object storage.
+- Backup Encryption encrypts data and log backups written by HANA using dedicated backup encryption root keys stored in the SSFS / Local Secure Store (LSS) and instance secure store. You must back up and safeguard root keys separately (and understand password-protected root key backups), because an encrypted backup cannot be restored onto another system without the matching backup root key.
+
+How it works (Backup Types, Storage Snapshots, Backint & Backup Encryption):
+- Complete, Differential, and Incremental data backups run online without stopping the database; HANA first triggers a savepoint to create a consistent image, then streams used payload pages to file or backint.
+- For a Storage Snapshot: (1) Admin runs BACKUP DATA CREATE SNAPSHOT in SQL, which creates an internal HANA snapshot savepoint; (2) Storage team snaps the /hana/data volume at the storage array level; (3) Admin confirms or abandons the snapshot in HANA via BACKUP DATA CLOSE SNAPSHOT BACKUP_ID <id> SUCCESSFUL '<ext_id>' so HANA releases internal shadow pages.
+- When using Backint, HANA invokes the vendor backint executable configured in global.ini -> [backup] (e.g., data_backup_parameter_file, log_backup_using_backint) and tracks external backup IDs inside the HANA backup catalog.
+- Remember: in SAP HANA Cloud, SAP automates data/log backups and encryption completely; on-prem HANA 2.0 requires you to design, schedule, encrypt, and verify every backup path.
+
+Deep dive: Restore chains for a weekly schedule [topic s4_types]
+In one line: The worst day is the one just before the next complete backup. Count the pieces you would need that day.
+Every extra piece in a chain is another file that must exist, be readable and be restored in order. That is why many teams combine both: a weekly complete, a mid-week differential, and incrementals in between.
+Table: Data backups needed to restore on each day (plus log backups afterwards)
+  Failure on | Daily incrementals | Daily differentials
+  Monday | Full + 1 | Full + 1
+  Wednesday | Full + 3 | Full + 1
+  Saturday | Full + 6 | Full + 1
+  Backup size each day | Small, stays small | Grows all week
+Self-check question: Complete on Sunday, incrementals Monday to Saturday. A failure on Saturday evening needs which data backups?
+Self-check answer: Sunday's complete plus all six incrementals, Monday to Saturday, then the log backups after Saturday's incremental. With daily differentials it would be Sunday's complete plus only Saturday's differential.
+
+Deep dive: Storage snapshots without surprises [topic s4_types]
+In one line: A snapshot is only consistent if HANA prepared it. Always close it, successful or not, or shadow pages pile up.
+While a snapshot is open, HANA keeps the pages it covers, so the data volume grows. An open snapshot forgotten over a weekend can fill /hana/data. Snapshots cover the whole system, not a single tenant.
+  Step | Who | Command or action
+  1. Prepare | DBA | BACKUP DATA FOR FULL SYSTEM CREATE SNAPSHOT
+  2. Snap | Storage | Snapshot of the data volumes
+  3. Confirm | DBA | BACKUP DATA FOR FULL SYSTEM CLOSE SNAPSHOT BACKUP_ID <id> SUCCESSFUL '<external id>'
+  3b. Or abandon | DBA | ... CLOSE SNAPSHOT BACKUP_ID <id> UNSUCCESSFUL
+Self-check question: The storage team took a SAN snapshot of /hana/data without telling the DBA. Can you recover from it?
+Self-check answer: Not reliably. Without BACKUP DATA ... CREATE SNAPSHOT first, HANA did not freeze a consistent image, so the copy may be inconsistent. Treat it as unusable for recovery.
+
+Deep dive: What a data backup does not contain [topic s4_types]
+In one line: Data backups hold the database pages. Configuration, keys and the OS are your job.
+  Item | In data backup? | Protect it by
+  Tables, catalog, users | Yes | Data and log backups
+  Custom .ini files | Not by default | include_configuration_backup = true, or a file system backup of custom/config
+  Backup encryption root keys | No | Root key backup, stored apart from the backups
+  OS, binaries | No | OS backup or rebuild procedure
+  Licence | No | Request a new one for the new hardware key
+Self-check question: You restore PRD to a new host after a disaster. Users log in, but memory limits, trace settings and HSR settings are all defaults. Why?
+Self-check answer: By default, custom .ini values are not part of the data backup and are not restored. Either set global.ini [backup] include_configuration_backup = true, or back up the custom/config directory (and DB_<tenant> subfolders) with the file system backup.
+
+Worked example: Check whether the backup design meets RPO and RTO [topic s4_types]
+Situation: The business asks for at most 15 minutes of data loss (RPO) and at most 4 hours to recover (RTO). PRD holds 2 TB of data; restores from the backup system run at about 500 MB/s.
+Step 1: RPO: log backups run when a segment fills or after log_backup_timeout_s, 900 seconds by default. So in the worst case about 15 minutes of committed work sits only in /hana/log. If /hana/log survives, loss is near zero; if the whole site is lost, it is up to 15 minutes. RPO met, just.
+Step 2: RTO, restore part: 2,000,000 MB / 500 MB/s = 4,000 s, about 67 minutes for the complete backup.
+Step 3: Add incrementals and log replay. On the worst day (Saturday, six incrementals plus a day of logs) assume another 60 to 90 minutes. Total about 2.5 hours.
+Step 4: Add the human part: decision to restore, host preparation, application checks. That can easily take 1 to 2 hours. Total 3.5 to 4.5 hours: RTO at risk.
+Step 5: Options: a mid-week differential to shorten the chain, faster restore throughput, or HSR for site failures so restore is only for logical errors.
+  Part | Time
+  Restore 2 TB at 500 MB/s | ~67 min
+  Incrementals and log replay (worst day) | 60-90 min
+  Decision, preparation, checks | 60-120 min
+  Total | ~3.5-4.5 h against a 4 h RTO
+Takeaway: RPO and RTO are arithmetic, not hopes. Do the sum before the business has to.
+
+Verified commands (Backup Types, Storage Snapshots, Backint & Backup Encryption):
+- Command: BACKUP DATA FOR PRD USING FILE ('/hana/backup/data/PRD_COMPLETE_20261219');
+  What it does: Runs an online complete data backup of tenant PRD to a filesystem prefix (executed from SYSTEMDB).
+  When to use: Taking an ad-hoc pre-change backup or baseline backup on-prem.
+  Runs in: sql; environment: onprem; risk: cfg
+- Command: BACKUP DATA DIFFERENTIAL FOR PRD USING BACKINT ('PRD_DIFF_20261219');
+  What it does: Runs a differential data backup of tenant PRD through the configured backint agent (executed from SYSTEMDB).
+  When to use: Capturing changes since the last complete backup via enterprise backup software.
+  Runs in: sql; environment: onprem; risk: cfg
+- Command: BACKUP DATA INCREMENTAL FOR PRD USING FILE ('/hana/backup/data/PRD_INC_20261219');
+  What it does: Runs an incremental data backup capturing changes since the last complete, differential, or incremental backup.
+  When to use: Minimizing backup window and bandwidth on large daily-change systems.
+  Runs in: sql; environment: onprem; risk: cfg
+- Command: BACKUP DATA FOR FULL SYSTEM CREATE SNAPSHOT COMMENT 'pre_patch_snap';
+  What it does: Prepares a consistent internal data snapshot of SYSTEMDB and all tenants before the storage array takes a hardware snapshot (FOR FULL SYSTEM is mandatory; a single tenant cannot be snapshotted on its own).
+  When to use: Step 1 of a storage-snapshot backup workflow (must be closed after storage snap completes).
+  Runs in: sql; environment: onprem; risk: cfg
+- Command: SELECT * FROM M_BACKUP_PROGRESS;
+  What it does: Shows currently running backups, state, bytes transferred, and progress percentage.
+  When to use: Monitoring active data backup throughput or checking whether a backup is stuck in the prepare/savepoint phase.
+  Runs in: sql; environment: onprem; risk: ro
+- Command: SELECT * FROM M_BACKUP_CONFIGURATION;
+  What it does: Displays the active backup configuration: backint executable and data/log/catalog paths, file-based data/log/catalog/rootkey backup paths, and the log backup timeout.
+  When to use: Auditing backup destinations and verifying whether backint or file targets are active.
+  Runs in: sql; environment: onprem; risk: ro
+
+Verified numbers and defaults (Backup Types, Storage Snapshots, Backint & Backup Encryption):
+- Complete vs Differential vs Incremental restore chain: Complete = 1 backup; Differential = last Complete + latest Diff; Incremental = last Complete + latest Diff (if any) + ALL subsequent Incrementals
+- ini files included in BACKUP DATA?: No - customer .ini configuration files are NOT backed up by BACKUP DATA
+- HANA Cloud backup management: Automated by SAP (no backint or manual backup schedules to configure)
+
+What goes wrong in production (Backup Types, Storage Snapshots, Backint & Backup Encryption):
+- Symptom: A storage snapshot was taken at the SAN level without running BACKUP DATA CREATE SNAPSHOT first.
+  Likely cause: Infrastructure team snapped /hana/data asynchronously while HANA was mid-write
+  First check: Verify M_BACKUP_CATALOG and M_SNAPSHOTS; confirm no consistent internal HANA snapshot ID exists.
+  Fix: Treat the uncoordinated snapshot as crash-consistent at best (not a valid HANA data snapshot backup); always coordinate CREATE SNAPSHOT -> storage snap -> CLOSE SNAPSHOT.
+- Symptom: An internal data snapshot was opened with CREATE SNAPSHOT and never closed, causing /hana/data to fill rapidly.
+  Likely cause: Storage script failed or aborted before issuing BACKUP DATA CLOSE SNAPSHOT
+  First check: Query M_SNAPSHOTS to locate the open internal snapshot and its BACKUP_ID.
+  Fix: Close the abandoned snapshot with BACKUP DATA CLOSE SNAPSHOT BACKUP_ID <id> UNSUCCESSFUL so HANA releases pinned shadow pages.
+- Symptom: Restore of an encrypted tenant backup onto a target DR/QAS system fails with a root key decryption error.
+  Likely cause: Target system does not have the source system's backup encryption root key
+  First check: Check backup encryption status and verify whether the source root key backup file and password were exported.
+  Fix: Import the source backup encryption root key into the target system before initiating recovery (search SAP Notes for: HANA backup encryption root key restore).
+
+Do not (Backup Types, Storage Snapshots, Backint & Backup Encryption):
+- Do not assume HANA data backups include OS-level .ini configuration files or external root key backups; back up configuration and encryption root keys separately.
+- Do not leave an internal data snapshot open indefinitely; shadow pages accumulate inside /hana/data and block RECLAIM DATAVOLUME.
+- Do not schedule long chains of 30+ daily incremental backups without periodic complete backups; a single corrupted incremental breaks the rest of the chain and lengthens recovery.
+
+Weak answer vs strong answer (Backup Types, Storage Snapshots, Backint & Backup Encryption):
+- Question: Differential versus incremental: which do you use and why?
+  Weak answer: Incremental is always better because the backups are smaller, so they finish faster and use less storage. I run a complete backup once a month and incrementals every day in between.
+  Strong answer: It is a trade-off: incrementals are smaller but every one is needed at restore; differentials grow during the week but restore needs only the latest one. I often mix them, a weekly complete with a mid-week differential, to cap the chain length.
+  Why the strong one wins: Thinking about restore, not just backup, is the senior view.
+- Question: How do you take a consistent storage snapshot of HANA?
+  Weak answer: Ask the storage team to take a SAN snapshot of /hana/data and /hana/log at exactly the same moment. Because both volumes are captured together, the snapshot is consistent.
+  Strong answer: Prepare it in HANA with BACKUP DATA FOR FULL SYSTEM CREATE SNAPSHOT, have storage snap the data volumes, then close it in HANA as successful with the external ID, or as unsuccessful if the snap failed.
+  Why the strong one wins: HANA must prepare the image; storage-only snapshots are not trustworthy.
+- Question: What do you need besides backups to restore an encrypted system on a new host?
+  Weak answer: Nothing else. The backup contains everything, including the encryption keys, so it restores on any host.
+  Strong answer: The backup encryption root keys, from a separate root key backup, plus the custom .ini configuration and a new licence for the new hardware key.
+  Why the strong one wins: Missing keys make backups unusable; this is a common real-world failure.
+
+Official references (Backup Types, Storage Snapshots, Backint & Backup Encryption):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+- Learning Journey: Installing and Administering SAP HANA: https://learning.sap.com/learning-journeys/installing-and-administering-sap-hana
+
+========================================================================
+TOPIC s4_cat_log: Backup Catalog, Retention Housekeeping & Log Backup Troubleshooting
+========================================================================
+
+Why interviewers ask about Backup Catalog, Retention Housekeeping & Log Backup Troubleshooting:
+Every production HANA team has faced a bloated backup catalog or a stalled log backup that threatens to freeze writes. Interviewers ask how the catalog is protected, how retention pruning works safely with BACKUP CATALOG DELETE, and what blocks automatic log backups.
+
+Key points (Backup Catalog, Retention Housekeeping & Log Backup Troubleshooting):
+- The backup catalog is HANA's index of every backup. Recovery planning reads it.
+- With log backups every 15 minutes, the catalog grows by thousands of entries a month. Prune it on a schedule.
+- BACKUP CATALOG DELETE ... COMPLETE also deletes the backup files; without COMPLETE it only removes entries.
+- Never delete backup files with rm first. The catalog then points at files that are gone.
+- Log backup failures show in backup.log, backint.log and M_BACKUP_CATALOG MESSAGE.
+
+Core concepts (Backup Catalog, Retention Housekeeping & Log Backup Troubleshooting):
+- The Backup Catalog records every data backup, delta backup, log backup, and snapshot taken for a database, along with backup IDs, timestamps, log positions, and locations. HANA reads the backup catalog to calculate the optimal recovery strategy automatically.
+- To protect itself, HANA backs up the backup catalog automatically alongside every log backup (and after data backups) to the log backup destination (or backint if configured). Both SYSTEMDB and each tenant maintain their own independent backup catalogs.
+- Over months of frequent log backups (every 15 minutes or faster), the backup catalog grows into hundreds of megabytes or gigabytes, slowing down backup completion, Cockpit UI loading, and startup/recovery planning. Safe retention housekeeping uses BACKUP CATALOG DELETE ALL BEFORE BACKUP_ID <id> [COMPLETE] (where COMPLETE deletes the physical backup files/backint objects as well as catalog entries, while omitting COMPLETE removes only catalog metadata).
+- Automatic log backups run whenever a log segment fills OR when log_backup_timeout_s expires (default 900 seconds / 15 minutes), provided log_mode = normal and enable_auto_log_backup = yes. Common blockers include a full NFS/backup filesystem, backint agent or network failure, permissions errors on the target path, or an unarchived/corrupted catalog destination.
+
+How it works (Backup Catalog, Retention Housekeeping & Log Backup Troubleshooting):
+- Confirm log_mode = normal and enable_auto_log_backup = yes in global.ini -> [persistence].
+- HANA triggers a log backup when a segment fills or log_backup_timeout_s (default 900s) elapses, writing both the log segment backup and an updated backup catalog backup.
+- To prune old backups safely per retention policy (e.g., keep 14 or 30 days): identify the oldest complete data backup BACKUP_ID you want to KEEP in M_BACKUP_CATALOG, then run BACKUP CATALOG DELETE ALL BEFORE BACKUP_ID <id> COMPLETE (or WITH BACKINT / WITH FILE).
+- Never delete physical backup files manually with Linux rm before pruning the catalog; doing so leaves broken ghost entries in the catalog that confuse recovery planning.
+
+Deep dive: Why the catalog grows [topic s4_cat_log]
+In one line: Every log backup of every service adds an entry, and each catalog backup copies the whole catalog again.
+A large catalog slows log backups (the catalog is backed up with them), slows Cockpit's backup screens and slows recovery planning. Pruning keeps it in proportion to the retention you actually need.
+Self-check question: One tenant, log backups at least every 15 minutes. About how many log backup entries per year, per service?
+Self-check answer: 96 a day x 365 = about 35,000, more when segments fill faster under load. Without pruning, the catalog and every catalog backup keep getting bigger.
+
+Deep dive: Pruning safely [topic s4_cat_log]
+In one line: Pick the oldest complete data backup you want to keep, and delete everything before it.
+Delete before the oldest kept complete backup (Dec 1 here). Everything after it, including log backups, stays, so any point in time since Dec 1 stays recoverable.
+Decide who deletes the files: HANA (COMPLETE) or the backup tool (its own retention). Doing both without coordination leaves either orphaned files or broken catalog entries.
+Table: Example: keep 4 weekly complete backups
+  Complete backup | BACKUP_ID | Keep?
+  Nov 17 | 1731800000001 | Delete
+  Nov 24 | 1732400000001 | Delete
+  Dec 1 | 1733000000001 | Keep (oldest kept)
+  Dec 8 | 1733600000001 | Keep
+  Dec 15 | 1734200000001 | Keep
+  Code:
+    BACKUP CATALOG DELETE FOR PRD ALL BEFORE BACKUP_ID 1733000000001 COMPLETE;
+Self-check question: What does BACKUP CATALOG DELETE ALL BEFORE BACKUP_ID 123 do without COMPLETE?
+Self-check answer: It removes the catalog entries only. The files or Backint objects stay on the backup storage, and your backup tool must remove them.
+
+Deep dive: Log backup troubleshooting ladder [topic s4_cat_log]
+In one line: Read the error, then check the destination, then the agent, then the configuration.
+  Check | Where
+  Latest failures and messages | M_BACKUP_CATALOG (STATE_NAME, MESSAGE)
+  HANA side detail | backup.log in the (DB_<tenant>) trace directory
+  Backint agent detail | backint.log and the vendor log
+  File target space and permissions | df, ls -ld on basepath_logbackup
+  Configuration | M_INIFILE_CONTENTS: log_mode, enable_auto_log_backup, log_backup_using_backint
+Self-check question: Log backups fail with 'Backint exited with exit code 1'. Where is the real error message?
+Self-check answer: In backint.log and the vendor agent's own log. Exit code 1 only says the agent failed; the agent's log says why (network, credentials, storage full).
+
+Worked example: Log backups failing, log volume at 80% [topic s4_cat_log]
+Situation: Monday 08:30: alert that /hana/log is 80% full. Log backups to an NFS share have failed since Sunday 22:00.
+Step 1: Find the error.
+  Code:
+    SELECT TOP 10 SYS_START_TIME, STATE_NAME, MESSAGE
+    FROM M_BACKUP_CATALOG WHERE ENTRY_TYPE_NAME = 'log backup'
+    ORDER BY SYS_START_TIME DESC;
+Step 2: The message says no space left on device. df shows the NFS share at 100%: last month's pruning job did not run.
+Step 3: Free space in a controlled way: prune the catalog with COMPLETE for backups older than the retention period, which deletes the files and the entries together.
+Step 4: Watch log backups catch up and segments return to Free in M_LOG_SEGMENTS. Then fix the pruning job and add a disk-space alert on the backup share.
+Takeaway: Fix the destination, then the housekeeping that let it fill. Never free space by deleting backup files by hand.
+
+Verified commands (Backup Catalog, Retention Housekeeping & Log Backup Troubleshooting):
+- Command: SELECT TOP 20 ENTRY_ID, ENTRY_TYPE_NAME, STATE_NAME, SYS_START_TIME, SYS_END_TIME, MESSAGE FROM M_BACKUP_CATALOG ORDER BY SYS_START_TIME DESC;
+  What it does: Lists the most recent data, log, and catalog backup entries along with success/failure status and error messages.
+  When to use: First check when investigating failed backups or verifying recovery readiness.
+  Runs in: sql; environment: onprem; risk: ro
+- Command: SELECT ENTRY_TYPE_NAME, COUNT(*) AS CNT, MIN(SYS_START_TIME) AS OLDEST, MAX(SYS_START_TIME) AS NEWEST FROM M_BACKUP_CATALOG GROUP BY ENTRY_TYPE_NAME;
+  What it does: Shows total catalog entry counts and age span to detect catalog bloat.
+  When to use: Auditing whether backup catalog housekeeping is running per retention policy.
+  Runs in: sql; environment: onprem; risk: ro
+- Command: BACKUP CATALOG DELETE FOR PRD ALL BEFORE BACKUP_ID 1734567890123 COMPLETE;
+  What it does: Deletes catalog entries AND physical backup files/backint objects older than the specified complete backup ID for tenant PRD (run from SYSTEMDB).
+  When to use: Scheduled retention cleanup after verifying the anchor BACKUP_ID is a successful complete data backup.
+  Runs in: sql; environment: onprem; risk: destructive
+- Command: SELECT FILE_NAME, LAYER_NAME, SECTION, KEY, VALUE FROM M_INIFILE_CONTENTS WHERE KEY IN ('log_mode', 'enable_auto_log_backup', 'log_backup_timeout_s', 'basepath_logbackup', 'log_backup_using_backint');
+  What it does: Displays active log backup settings, timeout interval, and destination type (file vs backint).
+  When to use: Auditing log backup configuration or troubleshooting log backup failures.
+  Runs in: sql; environment: onprem; risk: ro
+
+Verified numbers and defaults (Backup Catalog, Retention Housekeeping & Log Backup Troubleshooting):
+- Default log_backup_timeout_s: 900 seconds (15 minutes)
+- Backup catalog protection: Backed up automatically with every log backup and data backup
+
+What goes wrong in production (Backup Catalog, Retention Housekeeping & Log Backup Troubleshooting):
+- Symptom: Automatic log backups fail repeatedly and /hana/log climbs toward 100%.
+  Likely cause: Backup NFS share (/hana/backup/log) filled up due to missing retention cleanup
+  Likely cause: Third-party backint service/network path is down or expired credentials
+  Likely cause: OS permissions changed on basepath_logbackup directory
+  First check: Inspect MESSAGE in M_BACKUP_CATALOG, backup.log / backint.log in cdtrace, and df -h on the backup mount.
+  Fix: Prune obsolete backups cleanly via BACKUP CATALOG DELETE ... COMPLETE (never blind rm of active chains) or restore the backint agent/permissions, then verify log backups resume.
+- Symptom: Backup catalog size exceeds several GB and every log backup or Cockpit refresh slows down.
+  Likely cause: BACKUP CATALOG DELETE housekeeping was never scheduled, accumulating years of 15-minute log entries
+  First check: Check entry count and oldest timestamp in M_BACKUP_CATALOG and size of log_backup_0_0_0_0.* files.
+  Fix: Schedule periodic BACKUP CATALOG DELETE ALL BEFORE BACKUP_ID <retention_anchor> (start in smaller date chunks if years behind to avoid timeout).
+- Symptom: Admin deleted old files manually with Linux 'rm' to free backup disk space, and later a restore or catalog check fails.
+  Likely cause: Catalog still references deleted backup files, or an essential complete/log backup inside the retention chain was removed
+  First check: Query M_BACKUP_CATALOG and run hdbbackupdiag --check on the remaining files.
+  Fix: Take a fresh complete data backup immediately, then clean up obsolete catalog metadata via BACKUP CATALOG DELETE and enforce policy-based cleanup.
+
+Do not (Backup Catalog, Retention Housekeeping & Log Backup Troubleshooting):
+- Do not run Linux rm on backup directories without checking M_BACKUP_CATALOG; always use BACKUP CATALOG DELETE ... COMPLETE against a verified complete data backup ID.
+- Do not place /hana/backup on the same storage volume as /hana/data or /hana/log; a storage failure would destroy both live persistence and backups.
+- Do not disable enable_auto_log_backup in production to quiet alerts; redo logs will fill /hana/log and freeze writes.
+
+Weak answer vs strong answer (Backup Catalog, Retention Housekeeping & Log Backup Troubleshooting):
+- Question: How do you clean up old backups safely?
+  Weak answer: I delete the old backup files from the backup directory with rm, keeping the last 30 days. The catalog notices the missing files and cleans up its own entries during the next backup.
+  Strong answer: I choose the oldest complete backup to keep and run BACKUP CATALOG DELETE ALL BEFORE that BACKUP_ID, with COMPLETE if HANA should delete the files too. Deleting files by hand leaves the catalog pointing at backups that no longer exist.
+  Why the strong one wins: Catalog-first housekeeping is the expected discipline.
+- Question: What does the COMPLETE keyword change?
+  Weak answer: It makes the command wait until the deletion has fully completed before returning control, so a script running it knows the catalog is clean.
+  Strong answer: With COMPLETE, HANA deletes the backup files or Backint objects as well as the catalog entries. Without it, only catalog entries go, and the files must be removed by the backup tool.
+  Why the strong one wins: Getting this wrong either leaks storage or deletes backups unexpectedly.
+- Question: Why is the backup catalog backed up with every log backup?
+  Weak answer: To keep a history of how long each backup took and how big it was, so you can report on backup performance and plan capacity.
+  Strong answer: So that a current catalog always exists with the backups. If the database and its catalog are lost, the latest catalog backup tells recovery which data and log backups to use.
+  Why the strong one wins: The catalog is what makes a backup set recoverable.
+
+Official references (Backup Catalog, Retention Housekeeping & Log Backup Troubleshooting):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s4_rec_seq: Recovery Types, Prerequisites & Sequence (SYSTEMDB vs Tenants)
+========================================================================
+
+Why interviewers ask about Recovery Types, Prerequisites & Sequence (SYSTEMDB vs Tenants):
+Recovering a production tenant accurately under pressure is the defining skill of a senior HANA DBA. Interviewers test every recovery type, the mandatory prerequisites (SYSTEMDB online, tenant stopped), exact recovery order when both SYSTEMDB and tenants are lost, and what happens to logs after point-in-time recovery.
+
+Key points (Recovery Types, Prerequisites & Sequence (SYSTEMDB vs Tenants)):
+- Four targets: most recent state, a point in time, a specific data backup, or a storage snapshot.
+- Tenants are recovered from SYSTEMDB while stopped. After full host loss, SYSTEMDB comes first, with recoverSys.py.
+- RECOVER ... UNTIL TIMESTAMP is always UTC. Convert local time first.
+- Point-in-time recovery of production throws away everything after that time. For one dropped table, restore a copy and extract it.
+- After CLEAR LOG a new log history starts: take a complete backup at once.
+
+Core concepts (Recovery Types, Prerequisites & Sequence (SYSTEMDB vs Tenants)):
+- SAP HANA supports four primary recovery targets: (1) Recover to the most recent state (data backup + all log backups + live redo log area for zero committed data loss when /hana/log is intact); (2) Recover to a specific Point in Time (data backup + log backups up to timestamp T, used to undo logical corruption like an accidental DROP TABLE or bad batch update); (3) Recover to a specific Data Backup (restores exact backup state without replaying subsequent logs); and (4) Recover to a Storage Snapshot (reverts /hana/data storage snapshot plus optional log replay).
+- Tenant-level isolation in MDC lets you recover a single tenant database while SYSTEMDB and sibling tenants stay online. However, tenant recovery commands MUST be executed from SYSTEMDB (or Cockpit connected to SYSTEMDB) while the target tenant is STOPPED.
+- If an entire host/system is lost, SYSTEMDB must ALWAYS be recovered FIRST (offline via recoverSys.py as <sid>adm on Linux, because SYSTEMDB SQL is not running when SYSTEMDB is down). Only after SYSTEMDB is online can you recover each Tenant Database via SQL RECOVER DATABASE FOR <TENANT> from SYSTEMDB.
+- Key prerequisites before any recovery: target software version must be equal to or higher than the source backup version (you cannot restore a backup to an older HANA revision); target host topology must match (same number/type of services unless using specific scale-out adjustments); and if backups are encrypted, the matching backup encryption root key must be present. After any Point-in-Time Recovery (using CLEAR LOG), a new log incarnation begins, so you should take a fresh complete data backup right away.
+
+How it works (Recovery Types, Prerequisites & Sequence (SYSTEMDB vs Tenants)):
+- If recovering SYSTEMDB (full host loss): stop HANA -> run HDBSettings.sh recoverSys.py as <sid>adm -> bring SYSTEMDB online first.
+- If recovering a single Tenant (PRD): connect to SYSTEMDB -> verify target timestamp and backup chain in M_BACKUP_CATALOG (or hdbbackupdiag) -> stop tenant PRD via ALTER SYSTEM STOP DATABASE PRD IMMEDIATE.
+- Execute RECOVER DATABASE FOR PRD UNTIL TIMESTAMP '...' (or RECOVER DATA FOR PRD USING ...) from SYSTEMDB; HANA reads the catalog, restores the complete backup (plus diff/incrementals if in chain), replays log backups up to the target timestamp, rolls back uncommitted work, and starts tenant PRD.
+- Immediately verify data integrity with the application team (check that the accidentally dropped table or pre-damage rows are back), confirm automatic log backups resume, and take a fresh complete data backup.
+
+Deep dive: Pick the recovery type from the problem [topic s4_rec_seq]
+In one line: Hardware loss wants the most recent state. Logical damage wants a point in time, usually on a copy.
+  Situation | Recovery type | Data lost
+  Disk or host failure, log area intact | Most recent state | None committed
+  Accidental DROP or bad batch | Point in time (often on a copy) | Everything after T, if done on PRD
+  Known-good backup needed, no logs | Specific data backup + CLEAR LOG | Everything after the backup
+  Fast rollback to snapshot | Storage snapshot (+ logs) | Depends on logs replayed
+Self-check question: A batch job corrupted prices at 14:05 and it is now 16:00. Do you recover PRD to 14:04?
+Self-check answer: Only if losing two hours of every other transaction is acceptable. Often it is better to recover a copy to 14:04, extract the correct prices and repair PRD, so other work is kept.
+
+Deep dive: UTC, worked out [topic s4_rec_seq]
+In one line: The timestamp in RECOVER is UTC. Business users give local time. Convert, then double-check.
+Confirm the drop time from the database itself where possible (audit log, or the statement in M_EXPENSIVE_STATEMENTS or the SQL trace), not from someone's memory, and recover to just before it.
+  Local time | Offset | UTC for RECOVER
+  15:58 IST | UTC+5:30 | 10:28
+  09:58 CET | UTC+1 | 08:58
+  09:58 EST | UTC-5 | 14:58
+Self-check question: The table was dropped at 15:58 IST (UTC+5:30). What timestamp do you recover until?
+Self-check answer: Shortly before 10:28 UTC, for example '2026-12-19 10:27:00'. Using 15:58 would recover 5.5 hours too far, past the drop.
+
+Deep dive: Order of work after total loss [topic s4_rec_seq]
+In one line: Install the same or newer revision, recover SYSTEMDB offline, then each tenant from SYSTEMDB.
+  Step | How
+  1. Install HANA, same SID, revision >= backup | hdblcm
+  2. Restore keys and custom .ini | Root key backup, file backup
+  3. Recover SYSTEMDB | HDBSettings.sh recoverSys.py --command="RECOVER DATABASE UNTIL TIMESTAMP '...'"
+  4. Recover each tenant | RECOVER DATABASE FOR <tenant> ... from SYSTEMDB
+  5. Back up everything | Complete data backups of SYSTEMDB and tenants
+Self-check question: Why can't you recover SYSTEMDB with SQL?
+Self-check answer: Because SQL runs through SYSTEMDB. When it is down there is nothing to connect to, so recoverSys.py runs it from the OS as <sid>adm.
+
+Worked example: A dropped table, without rewinding production [topic s4_rec_seq]
+Situation: At 15:58 IST someone dropped FIN.PAYMENT_TERMS in PRD. It is 17:30. Hundreds of orders have been posted since. The business wants the table back but not to lose today's orders.
+Step 1: Confirm the exact drop time from the audit log or SQL trace: 15:58:12 IST = 10:28:12 UTC.
+Step 2: Recover PRD's backups into a separate tenant (for example on QAS hardware) until just before the drop.
+  Code:
+    RECOVER DATABASE FOR PRDCOPY UNTIL TIMESTAMP '2026-12-19 10:28:00'
+      CLEAR LOG USING SOURCE 'PRD@HDP' USING CATALOG BACKINT
+      CHECK ACCESS USING BACKINT;
+Step 3: Export the table from the copy and import it into PRD, with the application team checking that it fits today's data.
+Step 4: PRD stayed online the whole time and kept today's orders. Drop the copy tenant when done.
+   | Recover PRD itself | Recover a copy and extract
+  PRD downtime | Hours | None
+  Orders since 15:58 | Lost | Kept
+  Effort | One command | Copy, export, import, checks
+Takeaway: Point-in-time recovery of production is a sledgehammer. For one object, recover a copy and bring back only what was lost.
+
+Verified commands (Recovery Types, Prerequisites & Sequence (SYSTEMDB vs Tenants)):
+- Command: ALTER SYSTEM STOP DATABASE PRD IMMEDIATE;
+  What it does: Stops tenant PRD from SYSTEMDB as a mandatory prerequisite before initiating tenant recovery.
+  When to use: Before running RECOVER DATABASE FOR PRD (leaves sibling tenants running).
+  Runs in: sql; environment: onprem; risk: destructive
+- Command: RECOVER DATABASE FOR PRD UNTIL TIMESTAMP '2026-12-19 09:58:00' USING LOG PATH ('/hana/backup/log/') CHECK ACCESS USING FILE;
+  What it does: Recovers tenant PRD to a specific point in time (timestamp is always interpreted as UTC), checking that the required file-based backups are accessible first.
+  When to use: Undoing logical data damage (e.g., bad batch delete at 10:00 AM) from SYSTEMDB.
+  Runs in: sql; environment: onprem; risk: destructive
+- Command: RECOVER DATA FOR PRD USING FILE ('/hana/backup/data/PRD_COMPLETE_20261219') CLEAR LOG;
+  What it does: Recovers tenant PRD strictly to a specific data backup without replaying logs and clears existing redo logs.
+  When to use: Refreshing a QAS tenant from a PRD complete backup or restoring without log replay.
+  Runs in: sql; environment: onprem; risk: destructive
+- Command: HDBSettings.sh recoverSys.py --command="RECOVER DATABASE UNTIL TIMESTAMP '2026-12-19 09:58:00'"
+  What it does: Performs offline recovery of SYSTEMDB from the Linux OS shell as <sid>adm.
+  When to use: Rebuilding SYSTEMDB after full host failure before recovering any tenant databases.
+  Runs in: os; environment: onprem; risk: destructive
+
+Verified numbers and defaults (Recovery Types, Prerequisites & Sequence (SYSTEMDB vs Tenants)):
+- Default timezone of RECOVER UNTIL TIMESTAMP: Always UTC; there is no LOCAL TIME option, so convert local time first
+- Version compatibility rule for recovery: Target HANA version must be equal to or newer than source backup version (downgrade restore is not supported)
+- Recovery order on full host rebuild: 1) SYSTEMDB (via recoverSys.py) -> 2) Each Tenant DB (via SQL from SYSTEMDB)
+
+What goes wrong in production (Recovery Types, Prerequisites & Sequence (SYSTEMDB vs Tenants)):
+- Symptom: Point-in-time recovery restores data 5.5 hours off from the business target time.
+  Likely cause: SAP HANA RECOVER DATABASE UNTIL TIMESTAMP is always interpreted as UTC, and the admin passed IST local time without conversion
+  First check: Check the timestamp timezone used in the RECOVER command against server UTC time.
+  Fix: Always convert the business time to UTC explicitly before running PITR (e.g., convert with LOCALTOUTC() or check against backup catalog timestamps).
+- Symptom: RECOVER DATABASE FOR PRD fails immediately saying the database is active or command unsupported.
+  Likely cause: Tenant PRD was still running when recovery was issued
+  Likely cause: Command was executed inside tenant PRD instead of SYSTEMDB
+  First check: Confirm current database via M_DATABASE and tenant status via M_DATABASES in SYSTEMDB.
+  Fix: Connect to SYSTEMDB, stop PRD cleanly with ALTER SYSTEM STOP DATABASE PRD IMMEDIATE, then run recovery.
+- Symptom: Recovery fails with 'backup version incompatible' on a newly built target server.
+  Likely cause: Target HANA revision is older than the HANA revision that created the source backup
+  First check: Compare source backup HANA version (via hdbbackupcheck/catalog) against target HDB version.
+  Fix: Update the target HANA instance to the same or a newer compatible revision using hdblcm before retrying restore.
+
+Do not (Recovery Types, Prerequisites & Sequence (SYSTEMDB vs Tenants)):
+- Do not pass a local timezone timestamp into RECOVER DATABASE UNTIL TIMESTAMP without converting it to UTC first; off-by-timezone restores waste hours during a P1.
+- Do not forget CLEAR LOG when refreshing QAS from a PRD data backup; without CLEAR LOG, HANA may try to apply stray logs or fail consistency.
+- Do not try to restore a tenant before SYSTEMDB itself is recovered and online.
+
+Weak answer vs strong answer (Recovery Types, Prerequisites & Sequence (SYSTEMDB vs Tenants)):
+- Question: Someone dropped a table an hour ago. What do you do?
+  Weak answer: Stop PRD and run a point-in-time recovery to one minute before the drop, which brings the table back exactly as it was. Then reopen PRD to users and ask them to check the table.
+  Strong answer: First ask whether losing an hour of all other work is acceptable. Usually not, so I recover a copy to just before the drop (converting local time to UTC), export the table and import it into PRD, keeping PRD online.
+  Why the strong one wins: The strong answer protects all the other business data.
+- Question: What time zone does RECOVER ... UNTIL TIMESTAMP use?
+  Weak answer: The server's local time zone, unless you add an explicit time zone clause after the timestamp.
+  Strong answer: Always UTC. There is no local time option, so I convert the business time to UTC and double-check it before running the recovery.
+  Why the strong one wins: A 5.5-hour mistake in India is easy to make.
+- Question: The whole host is gone. In what order do you recover?
+  Weak answer: Recover the production tenant first because the business needs it most, then SYSTEMDB and the other tenants afterwards when there is time.
+  Strong answer: Install the same or a newer revision, restore keys and configuration, recover SYSTEMDB offline with recoverSys.py, then each tenant from SYSTEMDB, then take fresh complete backups.
+  Why the strong one wins: Tenants cannot be recovered without SYSTEMDB.
+
+Official references (Recovery Types, Prerequisites & Sequence (SYSTEMDB vs Tenants)):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s4_diag_lost: Lost Catalog, Missing Log Backups, Diagnostic Tools (hdbbackupcheck / hdbbackupdiag) & Failures
+========================================================================
+
+Why interviewers ask about Lost Catalog, Missing Log Backups, Diagnostic Tools (hdbbackupcheck / hdbbackupdiag) & Failures:
+Happy-path restores are easy; senior SME interviews specifically test broken chains: what do you do when the backup catalog is missing, when a single log backup in the middle of the day is corrupted, and which OS tools validate backup files before you stake a P1 recovery on them?
+
+Key points (Lost Catalog, Missing Log Backups, Diagnostic Tools (hdbbackupcheck / hdbbackupdiag) & Failures):
+- hdbbackupcheck checks backup files. hdbbackupdiag checks whether a recovery to time T has every file it needs.
+- Both run from the OS as <sid>adm, even when the database is down.
+- A missing log backup ends the chain. Recovery stops just before the gap unless another copy of that log exists.
+- A lost catalog can be rebuilt from backup files, or a single complete backup can be restored without a catalog.
+- Run hdbbackupdiag --check before a big restore, not halfway through it.
+
+Core concepts (Lost Catalog, Missing Log Backups, Diagnostic Tools (hdbbackupcheck / hdbbackupdiag) & Failures):
+- SAP HANA ships two essential OS-level backup diagnostic utilities (run as <sid>adm) that work even when the database is offline: hdbbackupcheck (verifies physical integrity, checksums, and metadata of individual backup files without restoring) and hdbbackupdiag (inspects backup catalogs, determines which exact data and log files are needed for a target recovery time, verifies file availability with --check, and can even reconstruct a backup catalog from raw backup files using --generate).
+- If the Backup Catalog is lost or corrupted: Option A is to reconstruct a fresh catalog from existing data and log backup files using 'hdbbackupdiag --generate' and then recover using that reconstructed catalog; Option B (when restoring a single known complete data backup without logs) is recovering with 'USING CATALOG PATH' omitted / 'WITHOUT CATALOG' (USING FILE ... CLEAR LOG) directly from the data backup file.
+- If a single Log Backup in the middle of the recovery chain is missing or corrupted: HANA CANNOT skip a missing log backup and keep replaying later logs, because redo log sequence numbers (LSNs) must form an unbroken chain. Recovery can only proceed up to the point immediately BEFORE the missing/corrupted log backup (meaning data loss from the gap forward unless another copy of that log segment exists in /hana/log, HSR secondary, or an alternate backup copy).
+- Typical backup/recovery failure messages to recognize cold: 'backup could not be completed: [110507] Backint exited with exit code 1' (vendor agent/network/storage error - check backint.log), 'Cannot find backup catalog' (wrong catalog path or catalog lost), 'Inconsistent backup chain / missing log backup' (broken log sequence), and 'Not enough disk space' (target volume smaller than source payload).
+
+How it works (Lost Catalog, Missing Log Backups, Diagnostic Tools (hdbbackupcheck / hdbbackupdiag) & Failures):
+- Before trusting backups or starting a complex P1 restore, run hdbbackupcheck -v <backup_file> to verify file readability and checksums.
+- Run hdbbackupdiag -d <catalog_dir> --check -u 'YYYY-MM-DD HH:MM:SS' to verify every single data and log file required for the target timestamp exists and forms an unbroken chain.
+- If the catalog is lost: point hdbbackupdiag --generate --dataDir <data_dir> --logDirs <log_dir> -d <out_dir> to scan backup headers and rebuild a valid catalog file.
+- If a log backup is missing: search everywhere first (alternate backup copy, live /hana/log segments if undamaged, or an HSR secondary before takeover); if truly gone, communicate exact RPO loss to business stakeholders and recover up to the last unbroken log timestamp.
+
+Deep dive: Why one missing log backup ends the chain [topic s4_diag_lost]
+In one line: Redo must be replayed in order. If one piece is missing, nothing after it can be applied.
+  Log backup | Covers | Status | Usable?
+  1 | 10:00-10:15 | OK | Yes
+  2 | 10:15-10:30 | OK | Yes
+  3 | 10:30-10:45 | OK | Yes (recovery ends here)
+  4 | 10:45-11:00 | Missing | No
+  5 | 11:00-11:15 | OK | No: chain broken
+  6 | 11:15-11:30 | OK | No: chain broken
+Self-check question: Log backups 1 to 6 exist except number 4. How far can you recover?
+Self-check answer: To the end of log backup 3. Logs 5 and 6 cannot be applied without 4, unless 4 is found elsewhere (another backup copy, the live log area, or an HSR secondary).
+
+Deep dive: Which tool answers which question [topic s4_diag_lost]
+In one line: Is this file intact? hdbbackupcheck. Can I recover to T with what I have? hdbbackupdiag --check.
+  Tool | Question it answers
+  hdbbackupcheck -v <file> | Is this backup file readable and are its checksums correct?
+  hdbbackupdiag --check -u '<time>' | Does the whole chain to that time exist?
+  hdbbackupdiag --generate | Can a catalog be rebuilt from backup files? (file-based backups)
+  backup.log / backint.log | Why did a backup or recovery step fail?
+  Code:
+    hdbbackupdiag -d /hana/backup/log/DB_PRD --check -u '2026-12-19 09:58:00'
+    hdbbackupcheck -v /hana/backup/data/DB_PRD/COMPLETE_databackup_0_1
+Self-check question: Before a P1 restore to 09:58 UTC, which single command tells you whether every needed file is there?
+Self-check answer: hdbbackupdiag with --check and -u for the target time. It works out the chain from the catalog and checks each file exists.
+
+Deep dive: When the catalog is gone [topic s4_diag_lost]
+In one line: Rebuild it from backup files, or skip it and restore one complete backup with CLEAR LOG.
+If you need point-in-time recovery, you need the log chain, and HANA needs a catalog to plan it. hdbbackupdiag can generate one from file-based backups; for Backint, the vendor tool usually still has the catalog backups. Follow the SAP guide for your revision, because options differ.
+Self-check question: The catalog is lost and you only need last night's complete backup, no logs. What is the simplest path?
+Self-check answer: Recover that data backup directly by file name with CLEAR LOG. No catalog is needed when no log replay is wanted.
+
+Worked example: Pre-flight check before a P1 restore [topic s4_diag_lost]
+Situation: Storage corruption on PRD. The decision is to recover to the most recent possible state. Before stopping anything, you check the backups.
+Step 1: Ask hdbbackupdiag which files a recovery to now needs, and whether they exist.
+  Code:
+    hdbbackupdiag -d /hana/backup/log/DB_PRD --check -u '2026-12-19 11:30:00'
+Step 2: It reports log backup 4 (10:45-11:00 UTC) missing. Search for it: other backup copies, the live /hana/log area if undamaged, the HSR secondary.
+Step 3: Not found anywhere. Recovery can reach 10:45 UTC. Tell the business the exact data loss window before starting: 10:45 to the failure.
+Step 4: Check the complete backup file with hdbbackupcheck, then start recovery until 10:45 UTC and take a complete backup afterwards. Open a problem record for why the log backup went missing.
+Takeaway: Find gaps before you start, and tell the business the exact loss window while there is still time to look for missing pieces.
+
+Verified commands (Lost Catalog, Missing Log Backups, Diagnostic Tools (hdbbackupcheck / hdbbackupdiag) & Failures):
+- Command: hdbbackupcheck -v /hana/backup/data/PRD_COMPLETE_20261219_databackup_0_1
+  What it does: Validates the internal structure, header metadata, and checksum integrity of a HANA backup file offline.
+  When to use: Verifying backup files proactively or checking a suspected corrupt backup before restore.
+  Runs in: os; environment: onprem; risk: ro
+- Command: hdbbackupdiag -d /hana/backup/log/DB_PRD --check -u '2026-12-19 09:58:00'
+  What it does: Determines and verifies all data and log backups required to recover up to the specified timestamp.
+  When to use: Pre-flight verification before stopping a production tenant for PITR.
+  Runs in: os; environment: onprem; risk: ro
+- Command: tail -n 50 /usr/sap/$SAPSYSTEMNAME/HDB*/$(hostname)/trace/DB_PRD/backup.log
+  What it does: Inspects detailed HANA backup and recovery engine logs (pair with backint.log for third-party agent failures).
+  When to use: Diagnosing exact causes behind failed backups or aborted recoveries.
+  Runs in: os; environment: onprem; risk: ro
+
+Verified numbers and defaults (Lost Catalog, Missing Log Backups, Diagnostic Tools (hdbbackupcheck / hdbbackupdiag) & Failures):
+- Offline backup integrity check tool: hdbbackupcheck
+- Offline catalog inspection and rebuild tool: hdbbackupdiag (--check and --generate)
+- Can HANA replay logs past a missing log backup?: No - log sequence chain must be unbroken
+
+What goes wrong in production (Lost Catalog, Missing Log Backups, Diagnostic Tools (hdbbackupcheck / hdbbackupdiag) & Failures):
+- Symptom: Backup fails with '[110507] Backint exited with exit code 1' or 'signal 11'.
+  Likely cause: Third-party backup media server unreachable, expired credentials, storage pool full, or misconfigured backint parameter file
+  First check: Inspect both backup.log and backint.log in cdtrace/DB_<TENANT> to see the vendor agent's exact error line.
+  Fix: Coordinate with the backup-infra team using the exact vendor error from backint.log; if log volume is filling meanwhile, temporarily redirect log backups to a safe local filesystem only as an approved bridge.
+- Symptom: Recovery aborts halfway through log replay citing a missing log backup file.
+  Likely cause: A single log backup file in the middle of the day was deleted, never written, or corrupted on disk
+  First check: Run hdbbackupdiag --check to identify the exact missing log sequence/timestamp, and check whether that segment still exists in /hana/log or an alternate copy.
+  Fix: If an intact copy is found, place it in the log backup path and resume; if irretrievably lost, notify stakeholders of the exact RPO gap and recover up to the timestamp just before the gap (or restore a newer complete backup if one exists after the gap).
+- Symptom: Backup catalog file is missing on a DR restore host.
+  Likely cause: Catalog backup files were not copied alongside data and log backup files
+  First check: Verify raw data and log backup files are present and readable via hdbbackupcheck.
+  Fix: Rebuild the catalog with hdbbackupdiag --generate (or recover directly to a specific complete data backup using CLEAR LOG if no log replay is needed).
+
+Do not (Lost Catalog, Missing Log Backups, Diagnostic Tools (hdbbackupcheck / hdbbackupdiag) & Failures):
+- Do not tell an interviewer that HANA can skip a missing log backup and keep replaying later logs; redo log replay requires an unbroken LSN chain.
+- Do not stop a production tenant for PITR before running hdbbackupdiag --check to confirm the required backups are actually readable.
+- Do not ignore backup.log and backint.log; M_BACKUP_CATALOG often shows only a truncated wrapper error while the real vendor failure lives in backint.log.
+
+Weak answer vs strong answer (Lost Catalog, Missing Log Backups, Diagnostic Tools (hdbbackupcheck / hdbbackupdiag) & Failures):
+- Question: A log backup in the middle of the chain is corrupted. Can HANA skip it?
+  Weak answer: Yes. HANA skips the corrupted log backup and continues replaying the later ones, so only the transactions in those 15 minutes are lost. The recovery log lists what was skipped, and you can re-enter those transactions by hand.
+  Strong answer: No. Redo must be applied in an unbroken sequence, so recovery stops just before the gap. I look for another copy of that log (other backups, live log area, HSR secondary) and, if none exists, recover to the last point before the gap and tell the business the loss window.
+  Why the strong one wins: The weak answer promises data HANA cannot give back.
+- Question: What is the difference between hdbbackupcheck and hdbbackupdiag?
+  Weak answer: They are the same tool. hdbbackupdiag is just the newer name for hdbbackupcheck, with a few extra options for checking backup speed and listing old backups.
+  Strong answer: hdbbackupcheck verifies individual backup files. hdbbackupdiag works on the catalog: it lists what a recovery to a time needs, checks those files exist, and can rebuild a catalog from file-based backups.
+  Why the strong one wins: File integrity versus chain completeness.
+- Question: When do you run backup diagnostics?
+  Weak answer: When a recovery fails partway through, so I can find out which file caused the problem and fix it before trying the recovery again.
+  Strong answer: Before a recovery starts, and regularly in restore drills. Finding a gap halfway through a P1 restore wastes hours and can leave the database in a worse state.
+  Why the strong one wins: Pre-flight checks are part of a professional restore.
+
+Official references (Lost Catalog, Missing Log Backups, Diagnostic Tools (hdbbackupcheck / hdbbackupdiag) & Failures):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
+========================================================================
+TOPIC s4_copy: System Copy & Tenant Copy / Move via Backup-Restore
+========================================================================
+
+Why interviewers ask about System Copy & Tenant Copy / Move via Backup-Restore:
+Refreshing QAS from PRD and moving tenants between HANA hosts are bread-and-butter senior DBA deliverables. Interviewers test whether you know the exact mechanics of backup-restore refreshes, tenant copy/move commands, post-copy hygiene (encryption keys, license, connections, logical isolation), and how HANA Cloud differs.
+
+Key points (System Copy & Tenant Copy / Move via Backup-Restore):
+- Refresh QAS by recovering a PRD backup into the QAS tenant with CLEAR LOG, run from QAS's SYSTEMDB.
+- The target revision must be the same as or newer than the source.
+- Tenant replica copy (CREATE DATABASE ... AS REPLICA OF) moves or copies a live tenant with less downtime.
+- Post-copy cleanup matters most: cut every connection that could reach production.
+- Check keys, licence, memory limits and users, then take a fresh backup.
+
+Core concepts (System Copy & Tenant Copy / Move via Backup-Restore):
+- A System Copy or Tenant Refresh via Backup-Restore is the standard method for refreshing non-production systems (like QAS or Sandbox) from a Production backup. Because MDC tenants are isolated containers, you can restore a PRD tenant's complete data backup directly into a target QAS tenant on another HANA system without disturbing the target's SYSTEMDB or other tenants.
+- Cross-tenant backup-restore uses RECOVER DATA FOR <TARGET_TENANT> USING FILE (...) CLEAR LOG (or USING BACKINT with source tenant specification) executed from the target SYSTEMDB while the target tenant is stopped. CLEAR LOG is essential so the target tenant starts a brand-new log incarnation and does not attempt to replay source or old target logs.
+- SAP HANA MDC also supports native online Tenant Copy and Tenant Move between HANA systems using internal replication mechanisms (CREATE DATABASE <TGT> AS REPLICA OF <SRC> AT '<host>:<port>' followed by FINALIZE REPLICA, or MOVE DATABASE), which minimizes downtime compared to offline backup-restore when moving a live tenant to larger hardware.
+- Post-copy hygiene is what separates senior DBAs from juniors: on a refreshed QAS tenant, you must verify backup encryption root keys (if source was encrypted), check/reset outbound external connections (SDA remote sources, HTTP/RFC destinations in SAP apps so QAS never writes to PRD), verify target license validity, adjust non-prod memory/allocation limits, and take a fresh baseline backup of the refreshed QAS tenant.
+
+How it works (System Copy & Tenant Copy / Move via Backup-Restore):
+- Pre-check on target: confirm target HANA revision >= source revision, verify sufficient RAM and /hana/data space, and export/import source backup encryption root keys if backups are encrypted.
+- Make the source PRD complete data backup accessible to the target host (shared backup mount or cross-client backint configuration specifying source SID/tenant).
+- On target SYSTEMDB: stop target tenant QAS (ALTER SYSTEM STOP DATABASE QAS IMMEDIATE), run RECOVER DATA FOR QAS USING FILE ('/path/to/PRD_COMPLETE') CLEAR LOG (or USING BACKINT with source database name).
+- Post-copy steps: verify QAS starts cleanly, rotate/disable production-pointing remote sources and scheduled jobs, verify user/role lockdown, check M_LICENSE, and run a fresh complete data backup of QAS.
+
+Deep dive: Backup-restore versus replica copy [topic s4_copy]
+In one line: Backup-restore is simple and uses yesterday's backup. Replica copy uses live data and keeps the source running until the switch.
+   | Backup-restore | Replica copy / move
+  Data age | As of the backup or chosen time | Live, up to finalize
+  Source impact | None | Replication load while copying
+  Downtime for a move | Whole restore | Short, at finalize
+  Typical use | QAS refresh | Move to new hardware, copy with little downtime
+Self-check question: You must move PRD to new hardware with under 30 minutes downtime. Which method?
+Self-check answer: Tenant replica copy or move: replicate while PRD runs, then finalize with a short switch. Backup-restore would need downtime for the whole restore.
+
+Deep dive: The post-copy checklist [topic s4_copy]
+In one line: A refreshed QAS is a copy of production with production's connections. Cut them before anyone logs in.
+  Check | Why
+  Remote sources and outbound connections | QAS must not read from or write to PRD
+  Scheduled jobs | Production batch jobs must not run in QAS
+  Users and passwords | Production users and privileges came with the copy
+  Encryption root keys | Needed to start and back up the copy
+  Licence (M_LICENSE) | Hardware key and SID of the target
+  Memory limits | Non-production should be capped
+  Fresh complete backup | New log history after CLEAR LOG
+Self-check question: After a refresh, QAS starts sending invoices to real customers. What was missed?
+Self-check answer: Disabling production connections and jobs: remote sources, mail or RFC destinations, scheduled jobs. In SAP systems Basis runs their post-copy steps; on the database side you check remote sources and scheduled jobs.
+
+Deep dive: Why CLEAR LOG [topic s4_copy]
+In one line: The target's old log area belongs to a different history. CLEAR LOG starts a new one.
+Self-check question: What could happen if you restored PRD's backup into QAS without CLEAR LOG?
+Self-check answer: Recovery would try to replay the log found in QAS's log area, which belongs to QAS's old history and does not fit PRD's backup. CLEAR LOG discards it and starts a new log history.
+
+Worked example: A Saturday QAS refresh, hour by hour [topic s4_copy]
+Situation: Refresh QAS from PRD's Friday night backup. Basis handles the SAP application steps; you own the database.
+Step 1: 08:00 Pre-checks: QAS revision >= PRD revision, enough memory and disk, root keys of PRD available on QAS, users informed.
+Step 2: 08:30 Stop the QAS tenant from QAS's SYSTEMDB.
+  Code:
+    ALTER SYSTEM STOP DATABASE QAS IMMEDIATE;
+Step 3: 08:35 Recover from PRD's backup with CLEAR LOG.
+  Code:
+    RECOVER DATABASE FOR QAS UNTIL TIMESTAMP '2026-12-19 00:30:00'
+      CLEAR LOG USING SOURCE 'PRD@HDP' USING CATALOG BACKINT
+      CHECK ACCESS USING BACKINT;
+Step 4: 11:00 Tenant up. Before releasing it: disable remote sources pointing at PRD, check scheduled jobs, check M_LICENSE, set QAS memory limits.
+Step 5: 11:30 Hand over to Basis for application post-copy steps. Then take a complete backup of QAS and release it to users.
+Takeaway: The recover command is ten minutes of the day. The checks around it are what keep production safe.
+
+Verified commands (System Copy & Tenant Copy / Move via Backup-Restore):
+- Command: RECOVER DATA FOR QAS USING FILE ('/hana/backup/refresh/PRD_COMPLETE') CLEAR LOG;
+  What it does: Restores a PRD file-based complete data backup into stopped target tenant QAS with a fresh log chain (run in target SYSTEMDB).
+  When to use: Refreshing tenant QAS from a PRD complete data backup.
+  Runs in: sql; environment: onprem; risk: destructive
+- Command: RECOVER DATABASE FOR QAS UNTIL TIMESTAMP '2026-12-19 06:00:00' CLEAR LOG USING SOURCE 'PRD@HDP' USING CATALOG BACKINT CHECK ACCESS USING BACKINT;
+  What it does: Cross-system backint refresh: restores source tenant PRD of system HDP into target tenant QAS, reading the source backup catalog from backint (run in target SYSTEMDB with QAS stopped).
+  When to use: Refreshing QAS from PRD via third-party backint backup catalog.
+  Runs in: sql; environment: onprem; risk: destructive
+- Command: CREATE DATABASE QAS_COPY AS REPLICA OF PRD AT 'hana01:30001';
+  What it does: Starts an online tenant copy/move by creating a replicating tenant container on the target system (run in target SYSTEMDB after configuring trust/SSL; the port is the source SYSTEMDB nameserver port 3<NN>01, not the SQL port 3<NN>13).
+  When to use: Migrating or copying a live tenant between MDC systems with minimal downtime.
+  Runs in: sql; environment: onprem; risk: cfg
+- Command: ALTER DATABASE QAS_COPY FINALIZE REPLICA;
+  What it does: Detaches the replicated tenant from the source and opens it as an independent active tenant on the target system.
+  When to use: Completing a tenant copy or cutover after replication reaches sync.
+  Runs in: sql; environment: onprem; risk: cfg
+
+Verified numbers and defaults (System Copy & Tenant Copy / Move via Backup-Restore):
+- Target revision rule for system/tenant copy: Target HANA revision must be >= source revision
+- Required log clause for clean backup-restore refresh: CLEAR LOG (resets log incarnation cleanly)
+- HANA Cloud instance copy equivalent: Self-service recovery/copy to a new HANA Cloud instance via SAP HANA Cloud Central
+
+What goes wrong in production (System Copy & Tenant Copy / Move via Backup-Restore):
+- Symptom: Refreshed QAS tenant accidentally writes test data or triggers jobs against production remote sources.
+  Likely cause: Post-copy isolation checklist was skipped, leaving PRD Smart Data Access (SDA) remote sources or app connections intact inside the restored QAS catalog
+  First check: Inspect REMOTE_SOURCES and application-layer destinations immediately after restore.
+  Fix: Disable or repoint all production remote sources, external endpoints, and scheduled jobs immediately as part of the mandatory post-copy runbook before opening QAS to users.
+- Symptom: Backint refresh into QAS fails with 'backup not found' even though PRD's backup succeeded.
+  Likely cause: Target backint agent is not authorized to read source SID/tenant backups, or USING SOURCE '<TENANT>@<SID>' was omitted
+  First check: Check backint.log on target and verify cross-client permissions on the backup server.
+  Fix: Grant read-only cross-restore permission for PRD backups to the QAS host in the backup tool and include the USING SOURCE clause.
+- Symptom: Tenant copy fails during CREATE DATABASE ... AS REPLICA OF.
+  Likely cause: Cross-system TLS/SSL trust certificates or internal replication ports between source and target SYSTEMDBs are not configured
+  Likely cause: Target revision is older than source
+  First check: Check nameserver trace files on both source and target SYSTEMDBs.
+  Fix: Establish mutual SSL trust/certificates and port connectivity between source and target systems, and confirm version compatibility.
+
+Do not (System Copy & Tenant Copy / Move via Backup-Restore):
+- Do not open a freshly refreshed QAS system to end users before disabling/repointing production SDA remote sources, batch jobs, and outbound interfaces.
+- Do not attempt a system copy onto an older SAP HANA revision than the source backup.
+- Do not forget to take a fresh complete data backup of the refreshed target tenant after CLEAR LOG.
+
+Weak answer vs strong answer (System Copy & Tenant Copy / Move via Backup-Restore):
+- Question: How do you refresh QAS from PRD?
+  Weak answer: Copy the /hana/data directory from PRD to QAS with rsync while PRD is running, so there is no downtime for production, then start QAS and change the SID in the configuration.
+  Strong answer: From QAS's SYSTEMDB: stop the QAS tenant and RECOVER it from PRD's backup with CLEAR LOG (USING SOURCE for Backint). Pre-check revision, space and keys; afterwards cut production connections, check licence and limits, and take a backup.
+  Why the strong one wins: Copying volume files of a running database gives an inconsistent copy.
+- Question: What are the risks right after a refresh?
+  Weak answer: Mainly that the refresh took too long and testing starts late. Once QAS starts and users can log in, it is ready for testing.
+  Strong answer: That QAS still has production connections, jobs and users, and could touch production or real customers. I disable remote sources and jobs and review users before anyone logs in.
+  Why the strong one wins: Post-copy hygiene is what interviewers listen for.
+- Question: When would you use a tenant replica copy instead of backup-restore?
+  Weak answer: Never. Backup-restore is always safer and simpler. Replica copy is only available in HANA Cloud, not on-prem, and it needs the source to be stopped while it copies.
+  Strong answer: When downtime must be short, for example moving a tenant to new hardware: it replicates while the source runs and only the finalize step needs a short stop. For routine QAS refreshes backup-restore is simpler.
+  Why the strong one wins: Choosing the method from the requirement is the senior answer.
+
+Official references (System Copy & Tenant Copy / Move via Backup-Restore):
+- SAP HANA Administration Guide (SAP Help): https://help.sap.com/docs/SAP_HANA_PLATFORM
+
