@@ -127,7 +127,8 @@ const ALLOWED = new Set([
   'https://api.anthropic.com/v1/messages'
 ]);
 const foundUrls = [...new Set(html.match(/https?:\/\/[^\s"'<>\\]+/g) || [])];
-const badUrls = foundUrls.filter(u => !ALLOWED.has(u));
+const SAP_NOTE = /^https:\/\/me\.sap\.com\/notes\/\d+$/;
+const badUrls = foundUrls.filter(u => !ALLOWED.has(u) && !SAP_NOTE.test(u));
 badUrls.length === 0 ? pass('All ' + foundUrls.length + ' external URLs are on the allowlist') : fail('Disallowed URLs: ' + badUrls.join(', '));
 
 // 10. Verify v3 Studio features wired
@@ -141,6 +142,21 @@ for (const t of D.TOPICS) {
   for (const c of t.cmds) if (c.v === 1) v1c++;
   for (const n of t.nums) if (n.v === 1) v1n++;
 }
-console.log('[INFO] Verify-flagged items (v:1): ' + (v1c + v1n) + ' (' + v1c + ' commands, ' + v1n + ' numbers)');
+let v1d = 0, deepTopics = 0;
+const shapeErrs = [];
+for (const t of D.TOPICS) {
+  if (t.deep || t.ex || t.probe) deepTopics++;
+  for (const d of (t.deep || [])) {
+    if (!d.h || !Array.isArray(d.p) || !d.p.length) shapeErrs.push(t.id + ' deep item needs h and p[]');
+    if (d.v === 1) v1d++;
+  }
+  for (const e of (t.ex || [])) {
+    if (!e.t || !e.ctx || !e.take || !Array.isArray(e.steps) || !e.steps.every(x => x.s)) shapeErrs.push(t.id + ' ex item needs t, ctx, steps[].s, take');
+    if (e.v === 1) v1d++;
+  }
+  for (const q of (t.probe || [])) if (!q.q || !q.weak || !q.strong) shapeErrs.push(t.id + ' probe item needs q, weak, strong');
+}
+shapeErrs.length === 0 ? pass('Deep-dive content well formed (' + deepTopics + ' of ' + D.TOPICS.length + ' topics deepened)') : fail('Deep-dive shape errors: ' + shapeErrs.join('; '));
+console.log('[INFO] Verify-flagged items (v:1): ' + (v1c + v1n + v1d) + ' (' + v1c + ' commands, ' + v1n + ' numbers, ' + v1d + ' deep-dive blocks)');
 
 process.exit(fails ? 1 : 0);
