@@ -951,6 +951,7 @@ function renderIvHome(){
   clearTimers();
   $('ivHome').style.display='block'; $('ivRun').style.display='none';
   $('ivStage').innerHTML='<option value="all">All Stages</option>'+STAGES.map(s=>'<option value="'+s.id+'">Stage '+s.id+' - '+esc(s.name)+'</option>').join('');
+  if(typeof renderBankEntry==='function')renderBankEntry();
   $('ivBankInfo').textContent=IQ.length+' spoken-style questions loaded ('+IQ.filter(q=>q.kind==='real').length+' real issues from SAP KBAs). Browser voice mic: '+(SpeechAPI?'READY':'Type mode (mic unsupported in this browser)');
 }
 function startInterview(mode,singleId){
@@ -1836,6 +1837,7 @@ function renderRoute(p){
       else{gotoView('sims');p='/labs';}
     }
     else if(a==='interview'){gotoView('interview');p='/interview';}
+    else if(a==='bank'&&typeof openBank==='function'&&STAGES.find(s=>s.id===+b)){BK.st=+b;gotoView('bank');renderBank();}
     else if(a==='quiz'){gotoView('quiz');p='/quiz';}
     else if(a==='coach') gotoView('coach');
     else if(a==='diag'&&typeof diagStart==='function'){
@@ -1882,19 +1884,20 @@ function updateAppBar(p){
     else if(b==='run'){crumb='Labs & War Room';title=SIMCAT_NAMES[c]||(c==='rapid'?'Rapid fire':'Practice');}
   }
   else if(a==='interview'){title='Interview Prep'; if(b==='run'){crumb='Interview Prep';title='Live drill';}}
+  else if(a==='bank'){crumb='Interview Prep';title='Stage '+b+' question bank';}
   else if(a==='quiz'){
     title='Quiz & Mock';
     if(b==='run'){crumb='Quiz & Mock';title=c==='mock'?'Timed mock':(c==='due'?'Due review':'Stage '+c+' gate quiz');}
   }
   else if(a==='coach'){title='HANA Coach';}
   else if(a==='diag'){title='Level check'; if(b==='run'){crumb='Level check';title='Stage '+c+' level check';}}
-  document.body.dataset.sec=(a==='labs'||a==='learn'||a==='interview'||a==='quiz'||a==='coach')?a:(a==='diag'?'quiz':'home');
-  document.body.dataset.route=(a==='labs'&&b&&b!=='list')||(b==='run')||(b==='topic')?'deep':(a==='sims'?'labs':(a||'home'));
+  document.body.dataset.sec=(a==='labs'||a==='learn'||a==='interview'||a==='quiz'||a==='coach')?a:(a==='diag'?'quiz':(a==='bank'?'interview':'home'));
+  document.body.dataset.route=(a==='labs'&&b&&b!=='list')||(b==='run')||(b==='topic')||(a==='bank')?'deep':(a==='sims'?'labs':(a||'home'));
   $('appCrumb').textContent=crumb;
   $('appTitle').textContent=title;
   document.querySelectorAll('.nav button').forEach(x=>{
     const v=x.dataset.v, map={home:'',learn:'learn',sims:'labs',interview:'interview',quiz:'quiz'};
-    x.classList.toggle('on',map[v]===a||(v==='quiz'&&a==='diag'));
+    x.classList.toggle('on',map[v]===a||(v==='quiz'&&a==='diag')||(v==='interview'&&a==='bank'));
   });
   document.documentElement.style.setProperty('--hdr-h',$('appHdr').offsetHeight+'px');
 }

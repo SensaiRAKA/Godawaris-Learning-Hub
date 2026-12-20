@@ -1,0 +1,31 @@
+/* Question bank (dense read mode). Separate file so it does not collide with layout work in app.css. */
+.bk-head h2{margin:2px 0 4px}
+.bk-stages{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.bk-st{font-family:var(--mono);font-size:.78rem;padding:7px 10px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink);display:flex;flex-direction:column;align-items:center;min-width:52px;cursor:pointer}
+.bk-st small{font-size:.6rem;color:var(--muted)}
+.bk-st.on{border-color:var(--accent,var(--gold));color:var(--accent,var(--gold));font-weight:700}
+#bkSearch{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:.95rem;margin:4px 0 8px}
+.bk-tog{display:flex;gap:8px;align-items:center;font-size:.85rem;color:var(--muted)}
+.bk-jump{display:flex;gap:14px;margin-top:10px;font-size:.85rem}
+.bk-jump a{color:var(--accent,var(--gold))}
+.bk-sec{font-size:1.05rem;margin:22px 2px 6px;padding-bottom:6px;border-bottom:2px solid var(--line)}
+.bk-topic{font-family:var(--mono);font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin:18px 2px 6px}
+.bk-q,.bk-cmd,.bk-sc{padding:11px 2px 12px;border-bottom:1px solid var(--line)}
+.bk-qh{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.bk-n{font-family:var(--mono);font-size:.75rem;font-weight:700;color:var(--accent,var(--gold));min-width:34px}
+.bk-q h4,.bk-sc h4{margin:2px 0 6px;font-size:.97rem;line-height:1.4}
+.bk-a,.bk-d,.bk-sc p{margin:0 0 6px;font-size:.9rem;line-height:1.5;color:var(--ink)}
+.bk-d{color:var(--muted);font-size:.84rem}
+.bk-code{font-family:var(--mono);font-size:.78rem;background:rgba(0,0,0,.28);border:1px solid var(--line);border-radius:8px;padding:8px 10px;white-space:pre-wrap;word-break:break-word;margin:4px 0 6px}
+.bk-trap{margin:0 0 6px;font-size:.86rem;color:var(--warn)}
+.bk-fol summary,.bk-hid summary{cursor:pointer;font-size:.84rem;color:var(--accent,var(--gold));padding:4px 0}
+.bk-fq{margin:6px 0 2px;font-size:.88rem}
+.bk-fa{margin:0 0 6px;font-size:.88rem;color:var(--muted)}
+.bk-ref{font-size:.74rem;color:var(--dim);margin-top:4px}
+.bk-ref a{color:var(--petrol)}
+.bk-drill{margin-left:auto;font-size:.72rem;padding:4px 9px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
+@media (min-width:1024px){#bankBody{max-width:860px}}
+
+/* long topic-name pills (question bank) must wrap on phones */
+#view-bank .pill{white-space:normal;max-width:100%;overflow-wrap:anywhere}
+#view-bank{overflow-wrap:anywhere}

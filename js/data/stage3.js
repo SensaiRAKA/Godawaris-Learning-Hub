@@ -120,4 +120,10 @@ SEQS.push(
 );
 
 /* END STAGE 3 PART B */
+
+/* BEGIN STAGE 3 PART X (gap fill from SAP Administration Guide SPS08 / SQL Reference, 2026-12-20) */
+IQ.push(
+{"id": "iq_s3_x1", "st": 3, "topic": "s3_mem", "lvl": 3, "q": "How do you configure persistent memory (NVRAM) for HANA, and at which levels can you switch it on or off?", "ans": "Set basepath_persistent_memory_volumes in [persistence] of global.ini to the DAX-mounted paths, one per NUMA node separated by semicolons; this needs a restart and is set at HOST or SYSTEM layer. Then control usage with [persistent_memory] table_default in indexserver.ini (ON, OFF or DEFAULT, online) for the whole database, and override it per table, partition or column with the PERSISTENT MEMORY ON/OFF clause of CREATE or ALTER TABLE. Only column store MAIN fragments go there.", "must": ["basepath_persistent_memory_volumes, restart required", "one path per NUMA node, semicolon separated", "table_default ON/OFF/DEFAULT, online", "PERSISTENT MEMORY clause at table, partition, column", "only column MAIN fragments"], "follow": [], "trap": "Expecting delta or row store data to live in persistent memory.", "ref": [{"t": "SAP HANA Administration Guide, HANA 2.0 SPS08", "u": "https://help.sap.com/doc/eb75509ab0fd1014a2c6ba9b6d252832/2.0.08/en-US/SAP_HANA_Administration_Guide_en.pdf"}], "cmd": "ALTER TABLE SALES PERSISTENT MEMORY ON IMMEDIATE CASCADE;"}
+);
+/* END STAGE 3 PART X */
 /* END STAGE 3 DATA */
