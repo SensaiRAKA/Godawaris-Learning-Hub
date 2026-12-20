@@ -210,11 +210,13 @@ reportGiveaways('DETECT fix', D.DETECT.map(d => ({ label: d.id + '.fix', stem: d
 // 7. Banned terms
 const BANNED = [
   'sql server','mssql','sybase','ssms','tempdb','alwayson','always on',
-  't-sql','transact-sql','dmv','sql agent','log shipping','sa login',
+  't-sql','transact-sql','dmv','sql agent','sa login',
+  // 'log shipping' removed: SAP's own HSR KBAs use it (e.g. "Log shipping timeout occurred")
   'coming from','you already know','translate rush','map tab'
 ];
 const low = html.toLowerCase();
-const bHits = BANNED.filter(b => low.includes(b));
+// Whole-word match, so 'dmv' does not hit inside 'RepartitionDeltaAndMVCC'
+const bHits = BANNED.filter(b => new RegExp('(^|[^a-z0-9])' + b.replace(/[-]/g, '\\-') + '($|[^a-z0-9])').test(low));
 bHits.length === 0 ? pass('Zero banned terms matched') : fail('Banned terms found: ' + bHits.join(', '));
 
 // 8. Forbidden APIs
