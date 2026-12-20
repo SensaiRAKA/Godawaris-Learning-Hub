@@ -28,6 +28,13 @@ const GD_PAGES=[
   ['dont','Do Not','Do not'],['iq','Interview Questions','Interview questions'],['nums','Key Numbers','Key numbers'],
   ['check','Check yourself','Exit ticket']
 ];
+/* the 4-part topic map shown above the tabs: each part is a set of pages */
+const GD_MAP=[
+  ['learn','Learn',['why','concept','how']],
+  ['deep','Go deep',['deep','ex','wrong','dont']],
+  ['prac','Practice',['prac','cmds','nums']],
+  ['iv','Interview',['probe','iq','check']]
+];
 function gdPageKey(name){const m=GD_PAGES.find(p=>String(name).indexOf(p[1])===0);return m?m[0]:'';}
 function gdPageLabel(k){const m=GD_PAGES.find(p=>p[0]===k);return m?m[2]:k;}
 function gdT(id){
@@ -264,6 +271,23 @@ function gdTopicView(){
     else if(mine.kind==='exit') tgt=$('exitTicketCard');
     if(tgt) tgt.classList.add('gd-target');
   }
+  // the topic map above the tabs: 4 parts, progress, the part holding the next step glows
+  let map=box.querySelector('.gd-map');
+  if(!map){map=document.createElement('div');map.className='gd-map';const tabs=box.querySelector('.tp-tabs');if(tabs)tabs.before(map);}
+  const pageOf=k=>TP.names.findIndex(n=>gdPageKey(n)===k);
+  map.innerHTML=GD_MAP.map(g=>{
+    const pages=g[2].filter(k=>pageOf(k)>=0); if(!pages.length) return '';
+    const steps=info.P.filter(s=>pages.indexOf(s.pg)>=0), n=steps.filter(s=>gdStepDone(t,s)).length;
+    const allDone=S.mastered[t.id]||(steps.length&&n===steps.length);
+    const open=steps.find(s=>!gdStepDone(t,s)), go=pageOf(open?open.pg:pages[0]);
+    const here=pages.indexOf(curKey)>=0, nxt=!!mine&&pages.indexOf(mine.pg)>=0;
+    const sub=g[0]==='deep'?((t.deep||[]).length+' dives, '+(t.ex||[]).length+' example'+((t.ex||[]).length===1?'':'s'))
+      :g[0]==='prac'?(typeof SBX_MISSIONS!=='undefined'&&SBX_MISSIONS[t.id]?'sandbox + commands':'commands')
+      :g[0]==='iv'?((t.iq||[]).length+' Qs + exit ticket'):'3 short pages';
+    return '<button class="gd-mapc'+(here?' here':'')+(nxt?' nxt':'')+(allDone?' ok':'')+'" data-gdmap="'+go+'">'
+      +'<span class="gd-mapt">'+(allDone?'&#10003; ':'')+g[1]+'</span><span class="gd-maps">'+esc(sub)+'</span>'
+      +'<span class="gd-mapb"><i style="width:'+(steps.length?Math.round(100*n/steps.length):0)+'%"></i></span></button>';
+  }).join('');
   // the guide strip under the tabs
   let bar=$('gdTopicBar');
   if(!bar){bar=document.createElement('div');bar.id='gdTopicBar';const tabs=box.querySelector('.tp-tabs');if(tabs)tabs.after(bar);else box.prepend(bar);}
@@ -281,15 +305,32 @@ function gdTopicView(){
       +(nx.type!=='done'?'<button class="btn gold sm" data-gdgo="1">Go &rarr;</button>':'')+'</div>';
   }
   bar.innerHTML=h;
-  // pager: Next glows when the next step is further on; on the last page it becomes "Next step"
+  // pager: Next follows the guide. It points at this page's open item, jumps to the page holding the
+  // next step, or (with nothing open) simply moves on; on the last page it becomes "Next step".
   const nav=box.querySelector('.tp-nav');
   if(nav){
     const nb=nav.querySelector('.tp-next');
-    const ahead=mine&&TP.names.findIndex(n=>gdPageKey(n)===mine.pg)>TP.i;
-    nb.classList.toggle('gd-glow',!!ahead);
-    if(TP.i===TP.pages.length-1&&(!mine||S.mastered[t.id])&&nx.type!=='done'){
+    delete nb.dataset.gdgo; delete nb.dataset.gdhere; delete nb.dataset.gdjump; nb.dataset.tpage='next';
+    const mi=mine?pageOf(mine.pg):-1, short=mine?mine.lbl.split(':')[0]:'';
+    const last=TP.i===TP.pages.length-1;
+    /* Next steers to a step once; tapping Next again on the same step moves on, so nothing can trap her */
+    const nudged=!!mine&&!!(TP.gdNudged&&TP.gdNudged[mine.k]);
+    if(mine&&mi===TP.i&&tgt&&!nudged){
+      nb.disabled=false; delete nb.dataset.tpage; nb.dataset.gdhere='1';
+      const what=mine.kind==='exit'?'pass the exit ticket':(mine.kind==='deep'?'open ':'')+short.charAt(0).toLowerCase()+short.slice(1);
+      nb.innerHTML=esc('Next: '+what)+' &darr;';
+      nb.classList.add('gd-glow');
+    }else if(mine&&mi>=0&&mi!==TP.i&&mi!==TP.i+1&&!nudged){
+      nb.disabled=false; delete nb.dataset.tpage; nb.dataset.gdjump=String(mi);
+      nb.innerHTML=esc((mi<TP.i?'Back to: ':'Next: ')+short)+(mi<TP.i?' &larr;':' &rarr;');
+      nb.classList.add('gd-glow');
+    }else if(last&&(!mine||S.mastered[t.id])&&nx.type!=='done'){
       nb.disabled=false; nb.dataset.gdgo='1'; delete nb.dataset.tpage; nb.innerHTML='Next step &rarr;'; nb.classList.add('gd-glow');
-    }else if(nb.dataset.gdgo){delete nb.dataset.gdgo; nb.dataset.tpage='next';}
+    }else{
+      if(last){nb.disabled=true;nb.textContent='Last section';}
+      else{nb.disabled=false;nb.innerHTML='Next: '+esc(TP.names[TP.i+1])+' &rarr;';}
+      nb.classList.toggle('gd-glow',!!mine&&mi===TP.i+1);
+    }
   }
   gdNav(nx);
 }
@@ -346,7 +387,12 @@ function gdRefresh(){
     const on=document.querySelector('.view.on'); if(!on) return;
     const v=on.id.replace('view-','');
     if(v==='home') gdHome();
-    else if(v==='learn'){if($('topicDetail').style.display!=='none')gdTopicView();else gdLearn();}
+    else if(v==='learn'){
+      if($('topicDetail').style.display!=='none'){
+        if(TP){const k=gdPageKey(TP.names[TP.i]); if(k){const G=gdT(TP.id); if(!G.v[k]){G.v[k]=1;save();}}}
+        gdTopicView();
+      }else gdLearn();
+    }
     else if(v==='quiz') gdQuiz();
     else if(v==='sims') gdSims();
     else if(v==='diag') gdDiag();
@@ -355,11 +401,21 @@ function gdRefresh(){
 }
 if(typeof document!=='undefined'){gdRefresh();setTimeout(gdRefresh,0);}
 
+function gdNudge(){
+  const t=TP&&TOPICS.find(x=>x.id===TP.id); if(!t) return;
+  const s=gdTopic(t).next; if(!s) return;
+  if(!TP.gdNudged) TP.gdNudged={};
+  TP.gdNudged[s.k]=1;
+  setTimeout(gdTopicView,0);
+}
 /* ---------- events ---------- */
 if(typeof document!=='undefined'){
 /* capture phase: runs before app.js removes or rewrites the tapped button */
 document.addEventListener('click',ev=>{
-  const b=ev.target.closest('button'); if(!b||!TP) return;
+  const b=ev.target.closest('button'); if(!b) return;
+  /* the pager's Next is redrawn by the app before the bubble handler below runs: keep what it said when tapped */
+  if(b.classList.contains('tp-next')) b._gdWas=Object.assign({},b.dataset);
+  if(!TP) return;
   const G=gdT(TP.id);
   if(b.dataset.deepmore){
     const it=b.closest('.deep-item'), all=Array.from($('topicDetail').querySelectorAll('.deep-item'));
@@ -383,9 +439,18 @@ document.addEventListener('click',ev=>{
 },true);
 document.addEventListener('click',ev=>{
   const b=ev.target.closest('button'); if(!b) return;
-  const d=b.dataset;
+  const d=b._gdWas||b.dataset; b._gdWas=null;
   if(d.gdgo){gdGo();return;}
+  if(d.gdmap!==undefined||d.gdjump!==undefined){
+    if(!TP) return;
+    const i=+(d.gdmap!==undefined?d.gdmap:d.gdjump);
+    if(d.gdjump!==undefined) gdNudge();
+    if(i>=0&&i!==TP.i) showTopicPage(i);
+    if(d.gdjump!==undefined) setTimeout(()=>gdFlash(document.querySelector('#topicDetail .gd-target')||document.querySelector('#topicDetail .tp-cur .tp-title')),60);
+    return;
+  }
   if(d.gdhere){
+    if(b.classList.contains('tp-next')) gdNudge();
     const t=TP&&TOPICS.find(x=>x.id===TP.id); if(!t) return;
     const s=gdTopic(t).next; if(!s) return;
     const i=TP.names.findIndex(n=>gdPageKey(n)===s.pg);
