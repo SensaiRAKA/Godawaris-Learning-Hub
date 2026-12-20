@@ -138,7 +138,7 @@ function gdCountsHtml(t){
 /* ---------- going to a step ---------- */
 function gdFlash(el){
   if(!el) return;
-  const tabs=document.querySelector('#topicDetail .tp-tabs'), hh=($('appHdr')?$('appHdr').offsetHeight:0)+(tabs&&tabs.offsetParent?tabs.offsetHeight:0);
+  const tabs=document.querySelector('#topicDetail .tp-tabs'), side=tabs&&getComputedStyle(tabs).flexDirection==='column', hh=($('appHdr')?$('appHdr').offsetHeight:0)+(tabs&&tabs.offsetParent&&!side?tabs.offsetHeight:0);
   const r=el.getBoundingClientRect(), room=window.innerHeight-hh-140;
   const y=window.scrollY+r.top-hh-(r.height<room?Math.max(12,(room-r.height)/3):12);
   window.scrollTo({top:Math.max(0,y),behavior:'smooth'});
