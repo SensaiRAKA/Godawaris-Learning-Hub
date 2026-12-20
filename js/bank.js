@@ -98,6 +98,7 @@ function renderBankEntry(){
     +'<p class="meta-txt">Every question, answer, command and failure scenario for a stage in one scroll. Search it, or hide the answers to test yourself.</p>'
     +'<div class="bk-stages">'+STAGES.map(x=>{const k=IQ.filter(q=>q.st===x.id).length;return '<button class="bk-st" data-bkst="'+x.id+'">S'+x.id+'<small>'+k+' Qs</small></button>';}).join('')+'</div>';
 }
+if(typeof document!=='undefined'){
 document.addEventListener('click',ev=>{
   const t=ev.target.closest('[data-bkst],[data-bkdrill],[data-bkjump],[data-bkinc]');
   if(!t)return;
@@ -116,3 +117,4 @@ document.addEventListener('change',ev=>{
   if(ev.target.id!=='bkHide')return;
   BK.hide=ev.target.checked; renderBank();
 });
+}
