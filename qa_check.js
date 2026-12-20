@@ -235,7 +235,8 @@ const ALLOWED = new Set([
   'https://help.sap.com/doc/c81e9406d08046c0a118c8bef71f6bdc/2.0.08/en-US/SAP_HANA_System_Replication_Guide_en.pdf',
   'https://github.com/SUSE/SAPHanaSR',
   'https://help.sap.com/doc/eb75509ab0fd1014a2c6ba9b6d252832/2.0.08/en-US/SAP_HANA_Administration_Guide_en.pdf',
-  'https://help.sap.com/doc/9b40bf74f8644b898fb07dabdd2a36ad/2.0.05/en-US/SAP_HANA_SQL_Reference_Guide_en.pdf'
+  'https://help.sap.com/doc/9b40bf74f8644b898fb07dabdd2a36ad/2.0.05/en-US/SAP_HANA_SQL_Reference_Guide_en.pdf',
+  'https://help.sap.com/doc/feature-scope-description-for-sap-hana-cloud-2026-qrc2/hanacloud/en-US/Feature_Scope_Description_SAP_HANA_Cloud_en_2026_QRC2.pdf'
 ]);
 const foundUrls = [...new Set(html.match(/https?:\/\/[^\s"'<>\\]+/g) || [])];
 const SAP_NOTE = /^https:\/\/me\.sap\.com\/notes\/\d+$/;
