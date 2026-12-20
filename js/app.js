@@ -634,7 +634,8 @@ function renderSimsHome(){
   $('labDetail').style.display='none';
   $('simsSubList').innerHTML='';
   $('simsHubGrid').innerHTML=
-    '<button class="scard hi" data-simcat="inc"><span class="sn">5A &middot; WAR ROOM</span><span class="st">Incident Simulator</span><span class="ss">'+INCIDENTS.length+' live scenarios</span></button>'
+    (typeof SBX_MISSIONS!=='undefined'?'<button class="scard hi" style="grid-column:1/-1" data-simcat="sbx"><span class="sn">REAL SQL &middot; ONE PER TOPIC</span><span class="st">HANA Sandbox Missions</span><span class="ss">'+Object.keys(SBX_MISSIONS).length+' missions &middot; '+Object.keys(SBX_MISSIONS).filter(k=>S.sbx&&S.sbx[k]&&S.sbx[k].complete).length+' done</span></button>':'')
+   +'<button class="scard hi" data-simcat="inc"><span class="sn">5A &middot; WAR ROOM</span><span class="st">Incident Simulator</span><span class="ss">'+INCIDENTS.length+' live scenarios</span></button>'
    +'<button class="scard hi" data-simcat="labs"><span class="sn">VISUAL LABS</span><span class="st">Internals Sandboxes</span><span class="ss">'+VISUAL_LABS.length+' interactive sims</span></button>'
    +'<button class="scard" data-simcat="cli"><span class="sn">5B &middot; TOKENS / CLI</span><span class="st">Console Lab</span><span class="ss">'+CONSOLE.length+' SQL &amp; OS tasks</span></button>'
    +'<button class="scard" data-simcat="drill"><span class="sn">5C &middot; 30s TIMER</span><span class="st">First-5-Minutes</span><span class="ss">'+DRILL.length+' triage drills</span></button>'
@@ -644,6 +645,9 @@ function renderSimsHome(){
 }
 function showSimList(cat){
   let h='';
+  if(cat==='sbx'&&typeof SBX_MISSIONS!=='undefined') h=STAGES.map(st=>'<div class="eyebrow" style="margin:12px 0 6px">Stage '+st.id+' &middot; '+esc(st.name)+'</div>'
+    +TOPICS.filter(t=>t.st===st.id&&SBX_MISSIONS[t.id]).map(t=>{const m=SBX_MISSIONS[t.id], pr=(S.sbx||{})[t.id], n=pr&&pr.done?Object.keys(pr.done).length:0;
+      return '<button class="opt" data-sbxopen="'+t.id+'"><b>'+esc(m.t)+'</b>'+(pr&&pr.complete?' [DONE]':'')+'<br><span class="meta-txt">'+esc(t.t)+' &middot; '+(pr&&pr.complete?'complete':(n?n+' of '+m.steps.length+' steps':m.steps.length+' steps'))+'</span></button>';}).join('')).join('');
   if(cat==='labs') h=VISUAL_LABS.map(l=>'<button class="opt" data-lab="'+l.id+'"><b>'+esc(l.t)+'</b>'+(S.labs[l.id]?' [DONE]':'')+'<br><span class="meta-txt">'+esc(l.sub)+'</span></button>').join('');
   if(cat==='inc') h=INCIDENTS.map(i=>'<button class="opt" data-inc="'+i.id+'"><b>S'+i.st+': '+esc(i.t)+'</b><br><span class="meta-txt">Best: '+(S.inc[i.id]?S.inc[i.id].best+'%':'not run')+'</span></button>').join('');
   if(cat==='cli') h=CONSOLE.map(c=>{
@@ -654,7 +658,9 @@ function showSimList(cat){
   if(cat==='detect') h=DETECT.map(d=>'<button class="opt" data-detect="'+d.id+'"><b>S'+d.st+':</b> '+esc(d.symptom)+(S.detect[d.id]?' [SOLVED]':'')+'</button>').join('');
   if(cat==='rapid'){startRapid();return;}
   if(cat==='seq') h=SEQS.map(s=>'<button class="opt" data-seqid="'+s.id+'"><b>S'+s.st+': '+esc(s.t)+'</b>'+(S.seq[s.id]?(S.seq[s.id].perfect?' [CLEAN]':' [DONE]'):'')+'</button>').join('');
-  $('simsSubList').innerHTML='<div class="card"><div class="eyebrow">Select scenario</div>'+h+'</div>';
+  $('simsSubList').innerHTML='<div class="card"><div class="eyebrow">'+esc(SIMCAT_NAMES[cat]||'Select scenario')+'</div>'+h+'</div>';
+  /* the list renders below the hub cards: bring it into view, or on a phone the tap looks like it did nothing */
+  const sl=$('simsSubList'); if(sl&&$('view-sims').classList.contains('on')){const y=sl.getBoundingClientRect().top+window.scrollY-($('appHdr')?$('appHdr').offsetHeight:0)-6; window.scrollTo(0,Math.max(0,y));}
 }
 
 /* 5A: WAR-ROOM INCIDENT SIMULATOR */
@@ -1371,7 +1377,9 @@ async function miAnswer(text){
       g=miParse(out);
     }catch(e){
       MI.offline=true;
-      MI.log.push({role:'sys',text:'AI grader unavailable ('+e.message+'). Switching to offline keyword grading.',qi:MI.i});
+      const noKey=!(aiMode==='key'&&apiKey);
+      if(noKey&&$('keyCard')) $('keyCard').style.display='block';
+      MI.log.push({role:'sys',text:noKey?'No Anthropic API key saved, so the AI panelist is off. Grading with offline keyword matching instead (add a key below for AI grading).':'AI grader unavailable ('+e.message+'). Switching to offline keyword grading.',qi:MI.i});
     }
   }
   if(!g) g=miLocalGrade(q,miTurnLog().filter(m=>m.role==='user').map(m=>m.text).join(' '),allowFollow);
@@ -1650,7 +1658,7 @@ function renderHome(){
     +'<span class="focus-t">'+esc(x.t.t)+'</span></button>').join('');
 
   $('dmLearn').textContent=STAGES.length+' stages - '+masteredCnt+'/'+TOPICS.length+' mastered';
-  $('dmLabs').textContent=VISUAL_LABS.length+' labs - '+INCIDENTS.length+' war rooms';
+  $('dmLabs').textContent=(typeof SBX_MISSIONS!=='undefined'?Object.keys(SBX_MISSIONS).length+' sandbox missions - ':'')+INCIDENTS.length+' war rooms';
   $('dmIv').textContent=IQ.length+' spoken Qs - 15-min cram';
   $('dmQuiz').textContent=STAGES.length+' stage gates - 40-Q mock';
   renderHeaderStats();
@@ -1849,7 +1857,7 @@ window.addEventListener('popstate',ev=>{
   const p=renderRoute(curPath());
   ROUTE_STACK=ROUTE_STACK.slice(0,i); ROUTE_STACK[i]=p;
 });
-const SIMCAT_NAMES={inc:'War Room incidents',labs:'Visual labs',cli:'Console lab',drill:'First-5-minutes drills',detect:'Root-cause detective',seq:'Runbook chains'};
+const SIMCAT_NAMES={sbx:'HANA sandbox missions',inc:'War Room incidents',labs:'Visual labs',cli:'Console lab',drill:'First-5-minutes drills',detect:'Root-cause detective',seq:'Runbook chains'};
 function updateAppBar(p){
   const seg=p.split('/').filter(Boolean);
   const a=seg[0]||'', b=seg[1]||'', c=seg.slice(2).join('/');
