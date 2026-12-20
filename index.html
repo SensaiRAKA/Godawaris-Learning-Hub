@@ -8,6 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Godawari's SAP HANA Mastery Hub</title>
 <link rel="stylesheet" href="css/app.css?v=20261220c">
+<link rel="stylesheet" href="css/bank.css?v=20261220e">
 </head>
 <body>
 
@@ -130,6 +131,7 @@
         <h2>Interview Prep</h2>
         <p class="sub">Speak your answer aloud using the live browser mic (or type bullets), get automatic rubric point matching, then handle the follow-up.</p>
         <div id="spineIv"></div>
+        <div class="card bk-entry" id="ivBankEntry"></div>
         <div class="card">
           <div class="eyebrow">Configure Session</div>
           <div class="filter-row">
@@ -152,6 +154,9 @@
       </div>
       <div id="ivRun" style="display:none"></div>
     </main>
+
+    <!-- QUESTION BANK VIEW (dense read mode per stage) -->
+    <main class="view" id="view-bank"><div id="bankBody"></div></main>
 
     <!-- QUIZ VIEW -->
     <main class="view" id="view-quiz">
@@ -249,7 +254,7 @@
 <script src="js/data/stage2.js?v=20261220b"></script>
 <script src="js/data/stage3.js?v=20261220b"></script>
 <script src="js/data/stage4.js?v=20261220b"></script>
-<script src="js/data/stage5.js?v=20261220b"></script>
+<script src="js/data/stage5.js?v=20261220e"></script>
 <script src="js/data/stage6.js?v=20261220b"></script>
 <script src="js/data/stage7.js?v=20261220b"></script>
 <script src="js/data/stage8.js?v=20261220b"></script>
@@ -265,7 +270,8 @@
 <script src="js/data/sbx/stage7.js?v=20261220b"></script>
 <script src="js/data/sbx/stage8.js?v=20261220b"></script>
 <script src="js/diag.js?v=20261220c"></script>
-<script src="js/app.js?v=20261220c"></script>
+<script src="js/bank.js?v=20261220e"></script>
+<script src="js/app.js?v=20261220e"></script>
 <script src="js/guide.js?v=20261220b"></script>
 <script src="js/sandbox.js?v=20261220b"></script>
 </body>
