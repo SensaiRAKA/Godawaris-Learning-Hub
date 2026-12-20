@@ -557,10 +557,10 @@ function openTopic(id){
     +'<div class="btnrow" style="margin:0"><button class="btn ghost sm" id="backLearn">&larr; Stages</button>'
     +'<button class="btn petrol sm" data-qstart="'+t.st+'">Stage '+t.st+' Quiz</button></div>'
     +'<button class="star-btn'+(bmOn?' on':'')+'" data-bm="t:'+id+'">'+(bmOn?'STARRED':'+ STAR')+'</button></div>'
-    +'<div class="pills" style="margin-bottom:6px"><span class="pill">Stage '+t.st+'</span>'
+    +'<div class="pills tp-intro" style="margin-bottom:6px"><span class="pill">Stage '+t.st+'</span>'
     +(mOn?'<span class="pill mastered">MASTERED</span>':'<span class="pill cfg">IN PROGRESS</span>')+'</div>'
     +'<h2>'+esc(t.t)+'</h2>'
-    +'<p class="sub">'+t.min+' min study &middot; Complete the 1-question Exit Ticket below to earn +25 XP &amp; Mastery.</p>'
+    +'<p class="sub tp-intro">'+t.min+' min study &middot; Complete the 1-question Exit Ticket below to earn +25 XP &amp; Mastery.</p>'
     +(t.tldr&&t.tldr.length?'<div class="tldr-card"><div class="eyebrow">In 60 seconds</div><ul>'+t.tldr.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>':'')
     +sec(N()+'. Why It Matters','<p>'+esc(t.why)+'</p>',true)
     +sec(N()+'. Concept',t.concept.map(p=>'<p>'+esc(p)+'</p>').join('')+practiceCta(t),true)
@@ -1736,6 +1736,8 @@ function showTopicPage(i,initial){
   if(i<0||i>=TP.pages.length)return;
   TP.i=i;
   TP.pages.forEach((p,k)=>p.classList.toggle('tp-cur',k===i));
+  /* the 60-second summary and study-time line belong to page 1 only; later pages start with their own content */
+  const tbox=$('topicDetail'); if(tbox) tbox.classList.toggle('tp-later',i>0);
   document.querySelectorAll('#topicDetail .tp-tab').forEach((b,k)=>{b.classList.toggle('on',k===i);b.classList.toggle('done',k<i);});
   const on=document.querySelector('#topicDetail .tp-tab.on'); if(on&&on.scrollIntoView) on.scrollIntoView({block:'nearest',inline:'center'});
   const nav=document.querySelector('#topicDetail .tp-nav');
@@ -1750,7 +1752,7 @@ function showTopicPage(i,initial){
   S.last={id:TP.id,page:i,n:TP.pages.length,name:TP.names[i]};
   save();
   if(!initial){
-    const tabs=document.querySelector('#topicDetail .tp-tabs');
+    const tabs=document.querySelector('#topicDetail .gd-map')||document.querySelector('#topicDetail .tp-tabs');
     const hh=$('appHdr').offsetHeight;
     if(tabs){const y=tabs.getBoundingClientRect().top+window.scrollY-hh-4; if(window.scrollY>y) window.scrollTo(0,y);}
   }
