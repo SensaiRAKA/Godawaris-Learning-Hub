@@ -231,7 +231,11 @@ const ALLOWED = new Set([
   'https://learning.sap.com/learning-journeys/becoming-a-certified-database-administrator-sap-hana',
   'https://learning.sap.com/courses/sap-hana-advanced-administration',
   'https://learning.sap.com/courses/provisioning-and-administering-databases-in-sap-hana-cloud',
-  'https://api.anthropic.com/v1/messages'
+  'https://api.anthropic.com/v1/messages',
+  'https://help.sap.com/doc/c81e9406d08046c0a118c8bef71f6bdc/2.0.08/en-US/SAP_HANA_System_Replication_Guide_en.pdf',
+  'https://github.com/SUSE/SAPHanaSR',
+  'https://help.sap.com/doc/eb75509ab0fd1014a2c6ba9b6d252832/2.0.08/en-US/SAP_HANA_Administration_Guide_en.pdf',
+  'https://help.sap.com/doc/9b40bf74f8644b898fb07dabdd2a36ad/2.0.05/en-US/SAP_HANA_SQL_Reference_Guide_en.pdf'
 ]);
 const foundUrls = [...new Set(html.match(/https?:\/\/[^\s"'<>\\]+/g) || [])];
 const SAP_NOTE = /^https:\/\/me\.sap\.com\/notes\/\d+$/;
