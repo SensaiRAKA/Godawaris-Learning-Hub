@@ -39,7 +39,7 @@ function dgShuffled(a){return shuffle(a.slice());}
 /* question pools for one topic, max two per level */
 function dgPools(tid){
   const l1=dgShuffled(QUIZ.map((q,i)=>q.topic===tid?i:-1).filter(i=>i>=0)).map(i=>({k:'mcq',r:i}));
-  const iqs=IQ.filter(q=>q.topic===tid);
+  const iqs=IQ.filter(q=>q.topic===tid&&q.kind!=='real');
   const l2=dgShuffled(iqs.filter(q=>q.lvl<3)).map(q=>({k:'iq',r:q.id}));
   const l3=dgShuffled(iqs.filter(q=>q.lvl===3)).map(q=>({k:'iq',r:q.id}));
   while(l2.length<2&&l3.length>2) l2.push(l3.pop());

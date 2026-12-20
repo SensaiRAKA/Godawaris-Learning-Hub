@@ -36,6 +36,9 @@ let S={
 let apiKey=null, aiMode='unknown', saveT=null, toastT=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+// Real-issue questions (js/data/real.js): badge + SAP KBA sources
+const realPill=q=>q&&q.kind==='real'?'<span class="pill real">REAL ISSUE</span>':'';
+const realSrc=q=>q&&q.kind==='real'?'<div class="real-src"><b>Seen in the field:</b> '+esc(q.ver||'')+(q.src||[]).map(x=>'<br><a href="'+esc(x.u||'')+'" target="_blank" rel="noopener">SAP KBA '+x.n+'</a> '+esc(x.t||'')).join('')+(q.v?'<br><span class="pill vbadge">answer detail to verify</span>':'')+'</div>':'';
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 function save(){clearTimeout(saveT);saveT=setTimeout(()=>store.set('glh-v2',S),300);}
 
@@ -603,14 +606,14 @@ function openTopic(id){
     +sec(N()+'. Interview Questions ('+iqs.length+')',iqs.map(q=>{
       const qbm=!!S.bookmarks['iq:'+q.id];
       return '<div class="iq-item" data-iqitem="'+q.id+'">'
-        +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px"><span class="pill lvl'+q.lvl+'">L'+q.lvl+'</span>'
+        +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px"><span><span class="pill lvl'+q.lvl+'">L'+q.lvl+'</span> '+realPill(q)+'</span>'
         +'<button class="star-btn'+(qbm?' on':'')+'" style="min-height:30px;padding:0 8px;font-size:.66rem" data-bm="iq:'+q.id+'">'+(qbm?'STARRED':'+ STAR')+'</button></div>'
         +'<div style="font-weight:600;margin-bottom:6px">'+esc(q.q)+'</div>'
         +'<button class="btn ghost sm" data-iqtoggle="'+q.id+'">Toggle model answer</button>'
         +'<div class="iq-ans"><p>'+esc(q.ans)+'</p>'
         +'<div class="meta-txt"><b>Key points:</b> '+esc(q.must.join(' | '))+'</div>'
         +(q.follow||[]).map(f=>'<div class="meta-txt" style="margin-top:6px"><b>Follow-up:</b> '+esc(f.q)+'<br><i>'+esc(f.ans)+'</i></div>').join('')
-        +'<div class="trap-box"><b>Common trap:</b> '+esc(q.trap)+'</div></div></div>';
+        +'<div class="trap-box"><b>Common trap:</b> '+esc(q.trap)+'</div>'+realSrc(q)+'</div></div>';
     }).join(''),false)
     +sec(N()+'. Key Numbers &amp; Defaults',t.nums.map(n=>'<div class="num-item">'
       +'<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">'
@@ -948,7 +951,7 @@ function renderIvHome(){
   clearTimers();
   $('ivHome').style.display='block'; $('ivRun').style.display='none';
   $('ivStage').innerHTML='<option value="all">All Stages</option>'+STAGES.map(s=>'<option value="'+s.id+'">Stage '+s.id+' - '+esc(s.name)+'</option>').join('');
-  $('ivBankInfo').textContent=IQ.length+' spoken-style questions loaded. Browser voice mic: '+(SpeechAPI?'READY':'Type mode (mic unsupported in this browser)');
+  $('ivBankInfo').textContent=IQ.length+' spoken-style questions loaded ('+IQ.filter(q=>q.kind==='real').length+' real issues from SAP KBAs). Browser voice mic: '+(SpeechAPI?'READY':'Type mode (mic unsupported in this browser)');
 }
 function startInterview(mode,singleId){
   let pool=IQ.slice();
@@ -962,7 +965,8 @@ function startInterview(mode,singleId){
   }else if(mode==='filtered'){
     const stVal=$('ivStage').value, lvVal=$('ivLevel').value;
     if(stVal!=='all') pool=pool.filter(q=>q.st===+stVal);
-    if(lvVal!=='all') pool=pool.filter(q=>q.lvl===+lvVal);
+    if(lvVal==='real') pool=pool.filter(q=>q.kind==='real');
+    else if(lvVal!=='all') pool=pool.filter(q=>q.lvl===+lvVal);
   }
   if(!pool.length) pool=IQ.slice();
   const list=(mode==='cram'||singleId)?pool:shuffle(pool).slice(0,mode==='loop'?10:pool.length);
@@ -1028,7 +1032,7 @@ function renderIvQ(){
     +'<button class="btn ghost sm" id="ivBack">&larr; Setup</button>'
     +'<button class="star-btn'+(qbm?' on':'')+'" data-bm="iq:'+q.id+'">'+(qbm?'STARRED':'+ STAR')+'</button></div>'
     +'<div class="qbox"><div class="qprog"><span>'+(IV.cram?'15-MIN CRAM &middot; ':'')+'Q '+(IV.i+1)+'/'+IV.list.length+' &middot; Stage '+q.st+'</span>'
-    +'<span><span id="ivTimer" class="qtimer '+(IV.left<=20?'low':'')+'">'+m+':'+String(s).padStart(2,'0')+'</span> <span class="pill lvl'+q.lvl+'">L'+q.lvl+'</span></span></div>'
+    +'<span><span id="ivTimer" class="qtimer '+(IV.left<=20?'low':'')+'">'+m+':'+String(s).padStart(2,'0')+'</span> <span class="pill lvl'+q.lvl+'">L'+q.lvl+'</span> '+realPill(q)+'</span></div>'
     +'<div class="qq">'+esc(q.q)+'</div>'
     +'<textarea class="txtarea" id="ivTyped" placeholder="Tap Speak Answer (Mic) or type your bullet points here...">'+esc(IV.typed)+'</textarea>'
     +(!IV.rev?'<div class="btnrow">'
@@ -1037,7 +1041,7 @@ function renderIvQ(){
       :'<div class="card" style="background:var(--surface2)"><div class="eyebrow">Model Spoken Answer</div><p style="font-size:.85rem">'+esc(q.ans)+'</p></div>'
        +'<div class="eyebrow">Self-Grade Required Points '+(autoHits.some(Boolean)?'(Green = Auto-Matched from Transcript)':'')+'</div>'
        +q.must.map((pt,k)=>'<label class="must-row'+(autoHits[k]?' matched':'')+'"><input type="checkbox" class="iv-chk" data-k="'+k+'"'+(autoHits[k]?' checked':'')+'><span>'+esc(pt)+'</span></label>').join('')
-       +'<div class="trap-box"><b>Common trap:</b> '+esc(q.trap)+'</div>'
+       +'<div class="trap-box"><b>Common trap:</b> '+esc(q.trap)+'</div>'+realSrc(q)
        +(q.follow&&q.follow.length?'<div class="card" style="margin-top:10px;background:var(--surface2)"><div class="eyebrow">Follow-Up Round</div>'
          +q.follow.map(f=>'<p style="font-weight:600;font-size:.85rem">'+esc(f.q)+'</p><p style="font-size:.83rem;color:var(--muted);margin-top:4px">'+esc(f.ans)+'</p>').join('')+'</div>':'')
        +(hasKey?'<button class="btn petrol full" id="ivAiGrade" style="margin-top:8px">Grade My Answer With AI Coach</button>':'')
