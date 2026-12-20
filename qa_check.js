@@ -10,7 +10,7 @@ const page = fs.readFileSync(file, 'utf8');
 // in page order, so every check below sees the whole app.
 const baseDir = path.dirname(file);
 const assetRe = /<(?:script src|link rel="stylesheet" href)="([^"]+)"/g;
-const assets = [...page.matchAll(assetRe)].map(a => a[1]).filter(u => !/^https?:/.test(u));
+const assets = [...page.matchAll(assetRe)].map(a => a[1].split('?')[0]).filter(u => !/^https?:/.test(u));
 const missing = assets.filter(u => !fs.existsSync(path.join(baseDir, u)));
 const assetText = Object.fromEntries(assets.filter(u => !missing.includes(u)).map(u => [u, fs.readFileSync(path.join(baseDir, u), 'utf8')]));
 const html = page + '\n' + Object.values(assetText).join('\n');
