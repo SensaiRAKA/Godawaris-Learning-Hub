@@ -25,3 +25,7 @@
 .bk-ref a{color:var(--petrol)}
 .bk-drill{margin-left:auto;font-size:.72rem;padding:4px 9px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
 @media (min-width:1024px){#bankBody{max-width:860px}}
+
+/* long topic-name pills (question bank) must wrap on phones */
+#view-bank .pill{white-space:normal;max-width:100%;overflow-wrap:anywhere}
+#view-bank{overflow-wrap:anywhere}
