@@ -1,8 +1,12 @@
 /* SANDBOX MISSIONS: Stage 5 (system replication, cluster, scale-out & NSE) */
 
-/* shared: one replication row (primary hana01 -> secondary) */
+/* shared: one replication row (primary hana01 -> secondary). OPERATION_MODE is not a column of
+   M_SERVICE_REPLICATION; it lives in the site-level view M_SYSTEM_REPLICATION (SR Guide SPS08, 11.1/11.2). */
 function SBXsr(sec,secSite,mode,op,status,details,last,shipped,replayed){
-  return ['hana01',30040,'indexserver',1,'SITE_A',sec,30040,2,secSite,status==='ERROR'?'NO':'YES',mode,op,status,details,1.84e9,last,shipped,replayed];
+  return ['hana01',30040,'indexserver',1,'SITE_A',sec,30040,2,secSite,status==='ERROR'?'NO':'YES',mode,status,details,1.84e9,last,shipped,replayed];
+}
+function SBXsys(secSite,mode,op,status){
+  return [1,'SITE_A',2,secSite,mode,status,op,op==='logreplay_readaccess'?'ENABLED':'DISABLED',2];
 }
 
 /* ---------- s5_hsr_modes: replication mode vs distance ---------- */
@@ -13,6 +17,7 @@ SBX_MISSIONS.s5_hsr_modes={
   prompt:'prdadm@hanadr01:/usr/sap/PRD/HDB00>',
   views:{
     M_SERVICE_REPLICATION:SBXv('M_SERVICE_REPLICATION',[SBXsr('hanadr01','SITE_DR','SYNC','delta_datashipping','ACTIVE','',902114880,902114880,902114880)]),
+    M_SYSTEM_REPLICATION:SBXv('M_SYSTEM_REPLICATION',[SBXsys('SITE_DR','SYNC','delta_datashipping','ACTIVE')]),
     M_SERVICE_STATISTICS:{cols:'HOST TEXT, PORT INTEGER, SERVICE_NAME TEXT, REQUESTS_PER_SEC REAL, RESPONSE_TIME REAL',rows:[['hana01',30040,'indexserver',1840,9.6]]}
   },
   init:x=>{x.st.mode='SYNC';},
@@ -24,19 +29,19 @@ SBX_MISSIONS.s5_hsr_modes={
     {re:/^ping\s+(-c\s*\d+\s+)?hana01$/,ev:'ping',run:()=>({out:'PING hana01 (10.20.1.11) 56(84) bytes of data.\n64 bytes from hana01: icmp_seq=1 ttl=58 time=8.31 ms\n64 bytes from hana01: icmp_seq=2 ttl=58 time=8.27 ms\n64 bytes from hana01: icmp_seq=3 ttl=58 time=8.40 ms\n\n--- hana01 ping statistics ---\nrtt min/avg/max/mdev = 8.270/8.326/8.400/0.054 ms'})},
     {re:/^hdbnsutil\s+-sr_state$/,run:x=>({out:'online: true\n\nmode: '+x.st.mode.toLowerCase()+'\noperation mode: delta_datashipping\nsite id: 2\nsite name: SITE_DR\n\nis source system: false\nis secondary/consumer system: true\nprimary masters: hana01\n\ndone.'})},
     {re:/^hdbnsutil\s+-sr_changemode\s+--mode=(sync|syncmem|async)$/,run:(x,m)=>{
-      x.st.mode=m[1].toUpperCase();x.run('UPDATE M_SERVICE_REPLICATION SET REPLICATION_MODE=?',[x.st.mode]);if(x.st.mode==='ASYNC')x.ev('async');
+      x.st.mode=m[1].toUpperCase();x.run('UPDATE M_SERVICE_REPLICATION SET REPLICATION_MODE=?',[x.st.mode]);x.run('UPDATE M_SYSTEM_REPLICATION SET REPLICATION_MODE=?',[x.st.mode]);if(x.st.mode==='ASYNC')x.ev('async');
       return {out:'changing replication mode to '+m[1]+' ...\ndone.'+(x.st.mode==='SYNCMEM'?'\n(SYNCMEM still waits for the round trip before each commit; only the disk write on the secondary is skipped.)':'')};}},
     {re:/^(HDBSettings\.sh\s+)?(python\s+)?systemReplicationStatus\.py$/,ev:'status',run:x=>({out:'| Database | Host     | Port  | Service Name | Secondary Host | Replication Mode | Replication Status |\n| -------- | -------- | ----- | ------------ | -------------- | ---------------- | ------------------ |\n| PRD      | hana01   | 30040 | indexserver  | hanadr01       | '+x.st.mode.padEnd(16)+' | ACTIVE             |\n\nstatus system replication site "2": ACTIVE\noverall system replication status: ACTIVE\n\nLocal System Replication State\n~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\nmode: SECONDARY\noperation mode: delta_datashipping\nsite name: SITE_DR\nprimary masters: hana01'})}
   ],
   snippets:[
-    {l:'Replication',c:'SELECT SITE_NAME, SECONDARY_SITE_NAME, SECONDARY_HOST, REPLICATION_MODE,\n  OPERATION_MODE, REPLICATION_STATUS FROM M_SERVICE_REPLICATION;'},
+    {l:'Replication',c:'SELECT SITE_NAME, SECONDARY_SITE_NAME, REPLICATION_MODE,\n  OPERATION_MODE, REPLICATION_STATUS FROM M_SYSTEM_REPLICATION;'},
     {l:'Round trip',c:'ping -c 3 hana01'},
     {l:'To ASYNC',c:'hdbnsutil -sr_changemode --mode=async'},
     {l:'Status script',c:'HDBSettings.sh systemReplicationStatus.py'},
     {l:'SR state',c:'hdbnsutil -sr_state'}
   ],
   steps:[
-    {id:'sr',do:'Read the replication setup.',hint:'M_SERVICE_REPLICATION: mode and operation mode.',need:'q:M_SERVICE_REPLICATION',
+    {id:'sr',do:'Read the replication setup.',hint:'M_SYSTEM_REPLICATION: replication mode and operation mode (OPERATION_MODE is not in M_SERVICE_REPLICATION).',need:'q:M_SYSTEM_REPLICATION',
       ask:{q:'With SYNC, when does a commit return to the user?',o:['After the secondary confirms it has written the log to disk','Right after the primary writes its own log','After the secondary replays the change'],a:0,x:'SYNC waits for the remote log write, so every commit pays the network round trip plus the remote disk. That gives RPO 0, at a price.'}},
     {id:'ping',do:'Measure the round trip from DR to the primary.',hint:'ping -c 3 hana01 (from hanadr01)',need:'ping',
       ask:{q:'8.3 ms round trip, 400 km. Which mode fits a DR site this far?',o:['ASYNC: commits stop waiting; you accept a small RPO','SYNCMEM: it avoids the wait','Keep SYNC and buy faster disks'],a:0,x:'SYNC and SYNCMEM are for metro distances, roughly under 1 to 2 ms. Over a WAN, ASYNC is normal, or a 3-tier: SYNC to a nearby site plus ASYNC to far DR.'}},
@@ -58,6 +63,7 @@ SBX_MISSIONS.s5_hsr_modes={
     prompt:P('hana02'),
     views:{
       M_SERVICE_REPLICATION:SBXv('M_SERVICE_REPLICATION',[]),
+      M_SYSTEM_REPLICATION:SBXv('M_SYSTEM_REPLICATION',[]),
       M_SERVICES:SBXv('M_SERVICES',[['hana02',30001,'nameserver',4410,'','YES',30013,'MASTER'],['hana02',30040,'indexserver',4688,'','YES',30041,'MASTER']])
     },
     init:x=>{x.st.host='hana02';x.st.to=false;x.st.reg=false;x.st.aUp=false;x.st.aPower=false;x.st.conn='hana02 (secondary, no SQL)';},
@@ -103,8 +109,8 @@ SBX_MISSIONS.s5_hsr_modes={
         if(!x.st.reg){x.ev('split');return {out:'Sandbox guard: stopped you. hana01 still believes it is the PRIMARY. Starting it now gives ERP two primaries with diverging data. Register it as secondary of hana02 first.',bad:true};}
         x.st.aUp=true;x.ev('start');
         x.run('DELETE FROM M_SERVICE_REPLICATION');
-        x.run("INSERT INTO M_SERVICE_REPLICATION VALUES ('hana02',30040,'indexserver',2,'SITE_B','hana01',30040,1,'SITE_A','YES','SYNC','logreplay','SYNCING','initial data transfer: 41%',3.1e8,903114880,0,0)");
-        x.later(3500,y=>{y.run("UPDATE M_SERVICE_REPLICATION SET REPLICATION_STATUS='ACTIVE', REPLICATION_STATUS_DETAILS='', SHIPPED_LOG_POSITION=903114880, REPLAYED_LOG_POSITION=903114880");y.ev('active');return 'Replication SITE_B -> SITE_A is ACTIVE again.';});
+        x.run("INSERT INTO M_SERVICE_REPLICATION VALUES ('hana02',30040,'indexserver',2,'SITE_B','hana01',30040,1,'SITE_A','YES','SYNC','SYNCING','initial data transfer: 41%',3.1e8,903114880,0,0)");x.run('DELETE FROM M_SYSTEM_REPLICATION');x.run("INSERT INTO M_SYSTEM_REPLICATION VALUES (2,'SITE_B',1,'SITE_A','SYNC','SYNCING','logreplay','DISABLED',2)");
+        x.later(3500,y=>{y.run("UPDATE M_SERVICE_REPLICATION SET REPLICATION_STATUS='ACTIVE', REPLICATION_STATUS_DETAILS='', SHIPPED_LOG_POSITION=903114880, REPLAYED_LOG_POSITION=903114880");y.run("UPDATE M_SYSTEM_REPLICATION SET REPLICATION_STATUS='ACTIVE'");y.ev('active');return 'Replication SITE_B -> SITE_A is ACTIVE again.';});
         return {out:'StartSystem\nOK\n(hana01 starts as secondary and pulls data from hana02.)'};}},
       {re:/^nslookup\s+hana-prd-vip[\s\S]*$/,run:x=>({out:'Name:    hana-prd-vip.corp.local\nAddress: '+(x.st.to?'10.20.2.50 (moved to Site B by the network team)':'10.20.1.50 (Site A)')})}
     ],
@@ -142,6 +148,7 @@ SBX_MISSIONS.s5_hsr_modes={
     conn:'SYSTEMDB@hana01 (primary)',
     views:{
       M_SERVICE_REPLICATION:SBXv('M_SERVICE_REPLICATION',[SBXsr('hanadr01','SITE_DR','ASYNC','logreplay','ERROR','Communication channel closed: Connection refused',982114880,611025410,611025410)]),
+      M_SYSTEM_REPLICATION:SBXv('M_SYSTEM_REPLICATION',[SBXsys('SITE_DR','ASYNC','logreplay','ERROR')]),
       M_LOG_SEGMENTS:SBXv('M_LOG_SEGMENTS',segs),
       M_INIFILE_CONTENTS:SBXv('M_INIFILE_CONTENTS',[['global.ini','DEFAULT','','','system_replication','enable_log_retention','auto'],['global.ini','DEFAULT','','','system_replication','logshipping_max_retention_size','1048576']])
     },
@@ -171,7 +178,7 @@ SBX_MISSIONS.s5_hsr_modes={
         return 'Statement executed. '+freed+' retained segments released for reuse; '+Math.min(360,keep)+' GB stay retained for the secondary. /hana/log at '+x.st.log+'%.'+(freed>0?' The secondary will now need a full data shipment when it returns, unless it can still resume from what is kept.':'');}}
     ],
     snippets:[
-      {l:'Replication',c:'SELECT SECONDARY_HOST, REPLICATION_MODE, OPERATION_MODE, REPLICATION_STATUS, REPLICATION_STATUS_DETAILS,\n  ROUND((LAST_LOG_POSITION - SHIPPED_LOG_POSITION)*64/1024/1024/1024, 1) AS SHIP_LAG_GB\nFROM M_SERVICE_REPLICATION;'},
+      {l:'Replication',c:'SELECT SECONDARY_HOST, REPLICATION_MODE, REPLICATION_STATUS, REPLICATION_STATUS_DETAILS,\n  ROUND((LAST_LOG_POSITION - SHIPPED_LOG_POSITION)*64/1024/1024/1024, 1) AS SHIP_LAG_GB\nFROM M_SERVICE_REPLICATION;'},
       {l:'Status script',c:'HDBSettings.sh systemReplicationStatus.py; echo $?'},
       {l:'Log segments',c:'SELECT STATE, COUNT(*) AS SEGMENTS, ROUND(SUM(TOTAL_SIZE)/1024/1024/1024, 0) AS GB\nFROM M_LOG_SEGMENTS GROUP BY STATE;'},
       {l:'Retention params',c:"SELECT LAYER_NAME, KEY, VALUE FROM M_INIFILE_CONTENTS\nWHERE SECTION = 'system_replication' AND KEY LIKE '%retention%';"},
