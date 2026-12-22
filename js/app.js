@@ -1234,6 +1234,7 @@ async function callClaude(messages,opts){
   const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers,body:JSON.stringify(body)});
   if(!r.ok)throw new Error('HTTP '+r.status);
   const d=await r.json();
+  if(typeof gluTokens==='function') gluTokens(d,body.model);
   if(d.stop_reason==='refusal') throw new Error('model declined the request');
   const out=(d.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('\n').trim();
   if(!out) throw new Error(d.stop_reason==='max_tokens'?'response cut off at max_tokens':'empty response');
@@ -1844,6 +1845,7 @@ function renderRoute(p){
       if(b==='run'&&STAGES.find(s=>s.id===+c)) diagStart(+c);
       else{gotoView('diag');p='/diag';}
     }
+    else if(a==='share'&&typeof gluOpenInvite==='function'){gotoView('home');p='/';gluOpenInvite(b);}
     else{gotoView('home');p='/';}
   }finally{ROUTE_PENDING=null;ROUTING=false;}
   if(p!==curPath()) history.replaceState(history.state,'','#'+p);
