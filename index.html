@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Godawari's SAP HANA Mastery Hub</title>
-<link rel="stylesheet" href="css/app.css?v=20261220g">
+<link rel="stylesheet" href="css/app.css?v=20261223a">
 <link rel="stylesheet" href="css/bank.css?v=20261220g">
 </head>
 <body>
@@ -83,7 +83,7 @@
         <span id="gluFoot"></span>
         <button class="btn ghost sm" id="resetInitBtn">Reset all progress</button>
         <div class="reset-confirm" id="resetConfirm">
-          <p style="font-size:.8rem;color:#ffb4b6;margin-bottom:8px">Wipe all progress, quiz scores, war rooms, visual labs, bookmarks, Leitner queue, XP, and chat?</p>
+          <p style="font-size:.8rem;color:#ffb4b6;margin-bottom:8px">Wipe all progress, quiz scores, war rooms, visual labs, bookmarks, Leitner queue, and XP?</p>
           <div class="btnrow">
             <button class="btn ghost sm" id="resetCancel">Cancel</button>
             <button class="btn danger sm" id="resetDo">Confirm wipe</button>
@@ -181,7 +181,6 @@
           <div class="expl" id="qExpl" style="display:none"></div>
           <div class="btnrow">
             <button class="btn ghost sm" id="qQuit">Quit</button>
-            <button class="btn ghost sm" id="qAsk" style="display:none">Ask coach why</button>
             <button class="btn gold sm" id="qNext" style="display:none">Next</button>
           </div>
         </div>
@@ -205,22 +204,6 @@
       <div id="dgRun" style="display:none"></div>
     </main>
 
-    <!-- COACH VIEW -->
-    <main class="view" id="view-coach">
-      <div class="eyebrow">On-Demand SME Mentor</div>
-      <h2>Ask HANA Coach or Run a Mock Interview</h2>
-      <p class="sub">Pure SAP HANA guidance (2.0 on-prem and HANA Cloud) tailored for senior DBA interview depth and incident reasoning.</p>
-      <div class="keycard" id="keyCard" style="display:none">
-        <h3 style="color:var(--gold)">Self-hosted mode</h3>
-        <p style="font-size:.8rem;color:var(--muted)">Running outside claude.ai requires your own Anthropic API key (console.anthropic.com). It is stored only in this browser and sent only to api.anthropic.com.</p>
-        <input id="keyInput" type="password" placeholder="sk-ant-..." autocomplete="off">
-        <button class="btn gold full" id="keySave">Save key</button>
-      </div>
-      <div class="card" id="miCard"></div>
-      <div class="chips" id="chips"></div>
-      <div class="chat" id="chat"></div>
-    </main>
-
   </div>
 
 </div>
@@ -236,14 +219,6 @@
     <div class="search-res" id="globalSearchRes"></div>
   </div>
 </div>
-
-<!-- COACH CHATBAR -->
-<div class="chatbar" id="chatbar">
-  <input id="chatInput" placeholder="e.g. Walk me through a savepoint critical phase..." autocomplete="off">
-  <button class="send" id="chatSend">&uarr;</button>
-</div>
-
-<button class="fab" id="coachFab"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 01-8 8H5l-2 2V12a9 9 0 0118 0z"/></svg>Ask coach</button>
 
 <!-- BOTTOM NAV -->
 <nav class="nav">
@@ -276,8 +251,8 @@
 <script src="js/data/sbx/stage8.js?v=20261220g"></script>
 <script src="js/diag.js?v=20261220g"></script>
 <script src="js/bank.js?v=20261220g"></script>
-<script src="js/usage.js?v=20261222a"></script>
-<script src="js/app.js?v=20261222a"></script>
+<script src="js/usage.js?v=20261223a"></script>
+<script src="js/app.js?v=20261223a"></script>
 <script src="js/guide.js?v=20261220g"></script>
 <script src="js/sandbox.js?v=20261220g"></script>
 </body>

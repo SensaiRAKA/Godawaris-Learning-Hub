@@ -1,9 +1,9 @@
-/* Usage snapshot: study time and AI tokens, counted on this device.
+/* Usage snapshot: study time, counted on this device.
    Nothing leaves the device until she opens an invite link (#/share/<code>)
    from the parents dashboard and taps "Start sharing". Then a small summary goes
    to the Firestore database the dashboard already uses (mathsquest repo).
-   Never sent: the API key, chat text, interview answers.
-   Loads BEFORE app.js; S, TOPICS, INCIDENTS, apiKey are read at call time. */
+   Never sent: interview answers.
+   Loads BEFORE app.js; S, TOPICS, INCIDENTS are read at call time. */
 const GLU_KEY='glh-usage';
 const GLU_CODE_RE=/^HANA-[A-Z2-9]{12}$/;
 const GLU_DB='https://firestore.googleapis.com/v1/projects/sync-project-ffd96/databases/(default)/documents/progress/';
@@ -20,43 +20,19 @@ function gluLoad(){
   if(!u.dev) u.dev=Math.random().toString(36).slice(2,8);
   if(!u.since) u.since=todayKey();
   if(!u.min) u.min={};
-  if(!u.tok) u.tok={};
-  if(!u.all) u.all={};
+  delete u.tok; delete u.all;   /* AI token counts, retired with the AI coach */
   return u;
 }
 function gluStore(u){try{localStorage.setItem(GLU_KEY,JSON.stringify(u));}catch(e){}}
 function gluTrim(m){Object.keys(m).sort().slice(0,-GLU_KEEP).forEach(k=>delete m[k]);}
 /* Always re-read before changing, so two open tabs do not overwrite each other. */
-function gluEdit(fn){const u=gluLoad();fn(u);gluTrim(u.min);gluTrim(u.tok);gluStore(u);gluDirty=true;return u;}
-
-/* Called by callClaude with every parsed API response. With server-side fallback,
-   usage.iterations lists each billed attempt; top-level usage is only the last one.
-   Attempts declined before any output are skipped. Stored as [input, output, calls]. */
-function gluTokens(d,asked){
-  const us=d&&d.usage; if(!us) return;
-  const its=Array.isArray(us.iterations)&&us.iterations.length?us.iterations:[us];
-  const n=v=>typeof v==='number'&&v>0?v:0;
-  const rows=its.map(x=>({
-    m:String(x.model||(its.length>1&&x.type!=='fallback_message'?asked:d.model)||asked||'unknown'),
-    i:n(x.input_tokens)+n(x.cache_creation_input_tokens)+n(x.cache_read_input_tokens), o:n(x.output_tokens)
-  })).filter(r=>r.o>0);
-  if(!rows.length) return;
-  gluEdit(u=>{
-    const k=todayKey(), day=u.tok[k]||(u.tok[k]={});
-    rows.forEach((r,ix)=>[day,u.all].forEach(t=>{
-      const a=t[r.m]||(t[r.m]=[0,0,0]);
-      a[0]+=r.i; a[1]+=r.o; if(ix===rows.length-1) a[2]+=1;
-    }));
-  });
-  gluQueue(3000);
-}
+function gluEdit(fn){const u=gluLoad();fn(u);gluTrim(u.min);gluStore(u);gluDirty=true;return u;}
 
 function gluSnapshot(u){
   const incs=Object.values(S.inc||{});
   const last=S.last&&TOPICS.find(t=>t.id===S.last.id);
   return {
-    v:1, t:Date.now(), since:u.since, min:u.min, tok:u.tok, all:u.all,
-    hasKey:!!apiKey,
+    v:1, t:Date.now(), since:u.since, min:u.min,
     lastDay:S.lastDay||'', streak:S.streak||1, xp:S.xp||0,
     topics:Object.keys(S.mastered||{}).length, topicsOf:TOPICS.length,
     iq:Object.keys(S.iv||{}).length, war:incs.filter(r=>r.best>=70).length, warOf:INCIDENTS.length,
@@ -90,8 +66,8 @@ function gluShow(msg){
   let m=$('gluModal');
   if(!m){m=document.createElement('div');m.id='gluModal';m.className='modal-bg';m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');m.setAttribute('aria-labelledby','gluTitle');document.body.appendChild(m);}
   const list='<ul style="font-size:.88rem;color:var(--muted);padding-left:18px;margin:0 0 12px">'
-    +'<li>Shared: study minutes per day, last active day, streak, XP, topics mastered, interview and war room counts, your current topic, and AI token counts.</li>'
-    +'<li>Never shared: your API key, coach chats, or interview answers.</li></ul>';
+    +'<li>Shared: study minutes per day, last active day, streak, XP, topics mastered, interview and war room counts, and your current topic.</li>'
+    +'<li>Never shared: your interview answers.</li></ul>';
   let h;
   if(msg) h='<h3 id="gluTitle">Usage sharing</h3><p style="margin-bottom:12px">'+esc(msg)+'</p><button class="btn gold full" id="gluCancel">Close</button>';
   else if(invite) h='<h3 id="gluTitle">Share your study usage?</h3><p style="font-size:.9rem;margin-bottom:10px">This link connects this device to the parents dashboard.</p>'+list
