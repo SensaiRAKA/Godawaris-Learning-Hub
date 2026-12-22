@@ -231,7 +231,6 @@ const ALLOWED = new Set([
   'https://learning.sap.com/learning-journeys/becoming-a-certified-database-administrator-sap-hana',
   'https://learning.sap.com/courses/sap-hana-advanced-administration',
   'https://learning.sap.com/courses/provisioning-and-administering-databases-in-sap-hana-cloud',
-  'https://api.anthropic.com/v1/messages',
   'https://firestore.googleapis.com/v1/projects/sync-project-ffd96/databases/(default)/documents/progress/', // usage sharing (js/usage.js)
   'https://help.sap.com/doc/c81e9406d08046c0a118c8bef71f6bdc/2.0.08/en-US/SAP_HANA_System_Replication_Guide_en.pdf',
   'https://github.com/SUSE/SAPHanaSR',

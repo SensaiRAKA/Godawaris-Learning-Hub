@@ -1,4 +1,4 @@
-/* App code: state, screens, router, labs, war room, quiz, interview, coach. Loads after all data files. */
+/* App code: state, screens, router, labs, war room, quiz, interview. Loads after all data files. */
 'use strict';
 /* ---------------- storage adapter (glh-v2 compatible + v3 fields) ---------------- */
 /* ---------------- runtime option shuffle (keeps answer index in sync) ---------------- */
@@ -24,6 +24,10 @@ const store={
     const s=JSON.stringify(v);
     if(window.storage){try{await window.storage.set(k,s)}catch(e){}return}
     try{localStorage.setItem(k,s)}catch(e){}
+  },
+  async del(k){
+    if(window.storage){try{await window.storage.delete(k)}catch(e){}return}
+    try{localStorage.removeItem(k)}catch(e){}
   }
 };
 
@@ -33,7 +37,7 @@ let S={
   rapid:{best:0,bestStreak:0}, gates:{}, iv:{}, leitner:{}, chat:[],
   xp:0, openStage:1, streak:1, lastDay:''
 };
-let apiKey=null, aiMode='unknown', saveT=null, toastT=null;
+let saveT=null, toastT=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 // Real-issue questions (js/data/real.js): badge + SAP KBA sources
@@ -66,7 +70,7 @@ async function loadState(){
     if(!S.bookmarks) S.bookmarks={};
   }
   updateStreak();
-  const k=await store.get('glh-key'); if(k){apiKey=k;aiMode='key';}
+  await store.del('glh-key');   /* API key saved by the retired AI coach */
 }
 function showToast(msg){
   const el=$('xpToast'); if(!el)return;
@@ -161,21 +165,18 @@ function clearTimers(){
 function stopMic(){
   if(speechRec){try{speechRec.stop();}catch(e){} speechRec=null;}
   isRec=false;
-  if(typeof miStopMic==='function') miStopMic();
 }
 function gotoView(v){
   clearTimers();
   document.querySelectorAll('.view').forEach(x=>x.classList.remove('on'));
   $('view-'+v).classList.add('on');
   document.querySelectorAll('.nav button, #railNav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
-  $('chatbar').classList.toggle('on',v==='coach');
   if(v==='home'){renderHome();}
   if(v==='learn'){renderLearnHome();}
   if(v==='sims'){renderSimsHome();}
   if(v==='interview'){renderIvHome();}
   if(v==='quiz'){renderQuizHome();}
   if(v==='diag'&&typeof renderDiagHome==='function'){renderDiagHome();}
-  if(v==='coach'){renderChat();renderMiSetup();setRoute('/coach');}
   renderHeaderStats();
   window.scrollTo(0,0);
 }
@@ -1025,7 +1026,6 @@ function toggleMic(){
 }
 function renderIvQ(){
   const q=IV.list[IV.i];
-  const hasKey=(aiMode==='key'&&apiKey);
   const m=Math.floor(Math.max(0,IV.left)/60), s=Math.max(0,IV.left)%60;
   const qbm=!!S.bookmarks['iq:'+q.id];
   const autoHits=IV.rev?matchMustPoints(IV.typed,q.must):[];
@@ -1045,7 +1045,6 @@ function renderIvQ(){
        +'<div class="trap-box"><b>Common trap:</b> '+esc(q.trap)+'</div>'+realSrc(q)
        +(q.follow&&q.follow.length?'<div class="card" style="margin-top:10px;background:var(--surface2)"><div class="eyebrow">Follow-Up Round</div>'
          +q.follow.map(f=>'<p style="font-weight:600;font-size:.85rem">'+esc(f.q)+'</p><p style="font-size:.83rem;color:var(--muted);margin-top:4px">'+esc(f.ans)+'</p>').join('')+'</div>':'')
-       +(hasKey?'<button class="btn petrol full" id="ivAiGrade" style="margin-top:8px">Grade My Answer With AI Coach</button>':'')
        +'<button class="btn gold full" id="ivNext" style="margin-top:8px">Save Score &amp; Next</button>')+'</div>';
 }
 function finishInterview(){
@@ -1110,7 +1109,7 @@ function showQ(){
   $('qCount').textContent='Q '+(Q.i+1)+' / '+Q.list.length+' | Stage '+q.st;
   $('qText').textContent=q.q;
   $('qOpts').innerHTML=q.o.map((o,i)=>'<button class="opt" data-qopt="'+i+'">'+esc(o)+'</button>').join('');
-  $('qExpl').style.display='none'; $('qNext').style.display='none'; $('qAsk').style.display='none';
+  $('qExpl').style.display='none'; $('qNext').style.display='none';
 }
 function answerQ(i){
   if(Q.ans)return; Q.ans=true;
@@ -1121,7 +1120,6 @@ function answerQ(i){
   if(idx>=0) leitnerRecord('q:'+idx,ok);
   $('qExpl').textContent=q.x; $('qExpl').style.display='block';
   $('qNext').style.display='inline-flex'; $('qNext').textContent=Q.i+1<Q.list.length?'Next':'Finish';
-  $('qAsk').style.display='inline-flex';
 }
 function finishQuiz(){
   clearTimers();
@@ -1193,274 +1191,6 @@ function renderSearch(raw){
 }
 
 /* ==========================================================================
-   COACH
-   ========================================================================== */
-function sysPrompt(){
-  return 'You are a senior SAP HANA DBA and interview coach for Godawari. Estate: on-prem HANA 2.0 + SAP HANA Cloud. '
-   +'Teach SAP HANA strictly in its own terms (never compare to or mention other database products). '
-   +'Use the 6-step spine for incident questions: TRIAGE -> PRESERVE -> DIAGNOSE -> FIX -> VERIFY -> PREVENT. '
-   +'Be direct, concrete, and cite exact M_ views, SQL, or OS commands. Never invent SAP URLs or Note numbers.';
-}
-function pushMsg(role,text){S.chat.push({role,text});if(S.chat.length>12)S.chat=S.chat.slice(-12);save();renderChat();}
-function renderChat(){
-  if(MI.active||MI.log.length){
-    $('chat').innerHTML=MI.log.map(m=>m.role==='card'?'<div class="msg mi-card">'+esc(m.text)+'</div>'
-      :m.role==='sys'?'<div class="msg '+(m.kind==='fb'?'mi-fb':'sys')+'">'+esc(m.text)+'</div>'
-      :'<div class="msg '+(m.role==='user'?'u':'a')+'">'+esc(m.text)+'</div>').join('')
-      +(MI.busy?'<div class="msg sys">Panel is grading...</div>':'')
-      +(MI.active&&MI.qDone?'<button class="btn gold full" id="miNextChat">'+(MI.i+1<MI.list.length?'Next Question':'Finish &amp; Score')+'</button>':'');
-    const last=$('chat').lastElementChild; if(last&&last.scrollIntoView) last.scrollIntoView({block:'nearest'});
-    return;
-  }
-  $('chat').innerHTML=S.chat.length?S.chat.map(m=>'<div class="msg '+(m.role==='user'?'u':'a')+'">'+esc(m.text)+'</div>').join('')
-    :'<div class="msg sys">Ask anything about SAP HANA 2.0 or HANA Cloud administration and interviews.</div>';
-}
-const CLAUDE_MODEL='claude-opus-5-5';
-async function callClaude(messages,opts){
-  opts=opts||{};
-  const headers={'Content-Type':'application/json'};
-  const body={model:opts.model||CLAUDE_MODEL,max_tokens:opts.maxTokens||4000,system:opts.system||sysPrompt(),messages};
-  if(aiMode==='key'&&apiKey){
-    headers['x-api-key']=apiKey;
-    headers['anthropic-version']='2023-06-01';
-    headers['anthropic-dangerous-direct-browser-access']='true';
-    // Own-key mode only: refusal fallback routing and strict JSON for the interview grader.
-    if(/^claude-(opus|sonnet)-5-5$/.test(body.model)){
-      headers['anthropic-beta']='server-side-fallback-2026-07-01';
-      body.fallbacks='default';
-    }
-    if(opts.schema) body.output_config={format:{type:'json_schema',schema:opts.schema}};
-  }
-  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers,body:JSON.stringify(body)});
-  if(!r.ok)throw new Error('HTTP '+r.status);
-  const d=await r.json();
-  if(typeof gluTokens==='function') gluTokens(d,body.model);
-  if(d.stop_reason==='refusal') throw new Error('model declined the request');
-  const out=(d.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('\n').trim();
-  if(!out) throw new Error(d.stop_reason==='max_tokens'?'response cut off at max_tokens':'empty response');
-  return out;
-}
-async function ask(text){
-  if(MI.active||MI.log.length) miEnd(true);
-  pushMsg('user',text);
-  const hist=S.chat.map(m=>({role:m.role==='user'?'user':'assistant',content:m.text}));
-  try{
-    const out=await callClaude(hist);
-    if(aiMode==='unknown')aiMode='proxy';
-    $('keyCard').style.display='none';
-    pushMsg('assistant',out);
-  }catch(e){
-    if(aiMode!=='key'){aiMode='unknown';$('keyCard').style.display='block';
-      pushMsg('assistant','Coach requires an Anthropic API key when running outside claude.ai.');}
-    else pushMsg('assistant','Call failed ('+e.message+'). Check key and connection.');
-  }
-}
-
-/* ==========================================================================
-   AI MOCK INTERVIEW (interviewer loop: ask -> grade vs must-say -> follow-up)
-   ========================================================================== */
-const MI_MODELS=[
-  {id:'claude-opus-5-5',label:'Claude Opus 5.5 (best grading)'},
-  {id:'claude-sonnet-5-5',label:'Claude Sonnet 5.5 (half the cost)'},
-  {id:'claude-haiku-5-5',label:'Claude Haiku 5.5 (cheapest)'}
-];
-let MI={active:false,list:[],i:0,turn:0,maxFollow:1,hits:[],asked:[],log:[],results:[],busy:false,awaiting:false,offline:false,qDone:false};
-let miRec=null;
-
-function miSysPrompt(){
-  return sysPrompt()+' You are now acting as a strict senior SAP HANA DBA interview panelist grading a candidate.'
-   +' Grade only what the candidate actually said. Give credit for a required point only when the candidate states its substance'
-   +' (a correct paraphrase is fine; naming a keyword without the reasoning or with a wrong mechanism is not).'
-   +' Never reveal missed required points in the follow-up question; probe toward the weakest missed point so the candidate can recover it.'
-   +' Reply with JSON only, no prose and no code fences.';
-}
-function miGradePrompt(q,turnLog,allowFollow){
-  const pts=q.must.map((p,k)=>k+': '+p).join('\n');
-  const already=MI.hits.map((h,k)=>h?k:null).filter(k=>k!==null);
-  return 'Interview question (Stage '+q.st+', level L'+q.lvl+'): '+q.q+'\n\n'
-   +'Required points (index: point):\n'+pts+'\n\n'
-   +'Common trap to penalise: '+q.trap+'\n\n'
-   +'Points already credited earlier in this question: ['+already.join(', ')+']\n\n'
-   +'Conversation so far for this question:\n'+turnLog.filter(m=>m.role==='user'||m.role==='assistant').map(m=>(m.role==='user'?'CANDIDATE: ':'INTERVIEWER: ')+m.text).join('\n')+'\n\n'
-   +'Return JSON with keys:\n'
-   +'"covered": array of required-point indexes the candidate has now stated correctly (include earlier credited ones only if still correct),\n'
-   +'"wrong": array of short strings naming any technically incorrect claims or the common trap if they fell into it (empty if none),\n'
-   +'"feedback": two or three sentences of blunt panel feedback on the latest answer,\n'
-   +'"followup": '+(allowFollow?'one probing follow-up question an SAP HANA interviewer would ask next, aimed at the most important missed point without naming it; empty string if every point is covered':'empty string')+'.';
-}
-function miSchema(){
-  return {type:'object',additionalProperties:false,required:['covered','wrong','feedback','followup'],
-    properties:{covered:{type:'array',items:{type:'integer'}},wrong:{type:'array',items:{type:'string'}},
-      feedback:{type:'string'},followup:{type:'string'}}};
-}
-function miParse(text){
-  const a=text.indexOf('{'), b=text.lastIndexOf('}');
-  if(a<0||b<a) throw new Error('Grader returned no JSON');
-  const o=JSON.parse(text.slice(a,b+1));
-  const n=MI.list[MI.i].must.length;
-  return {covered:(Array.isArray(o.covered)?o.covered:[]).map(Number).filter(k=>Number.isInteger(k)&&k>=0&&k<n),
-    wrong:Array.isArray(o.wrong)?o.wrong.map(String).slice(0,4):[],
-    feedback:String(o.feedback||''),followup:String(o.followup||'').trim()};
-}
-function miLocalGrade(q,answer,allowFollow){
-  const auto=matchMustPoints(answer,q.must);
-  const covered=auto.map((h,k)=>h?k:null).filter(k=>k!==null);
-  const missed=q.must.length-covered.length;
-  const f=(q.follow||[])[MI.turn];
-  return {covered,wrong:[],feedback:'Offline keyword grading (AI unavailable): matched '+covered.length+' of '+q.must.length+' required points. Keyword matching is generous; self-check against the model answer.',
-    followup:(allowFollow&&missed&&f)?f.q:''};
-}
-function miPush(role,text){MI.log.push({role,text});renderChat();}
-function miTurnLog(){return MI.log.filter(m=>m.qi===MI.i);}
-
-function renderMiSetup(){
-  const box=$('miCard'); if(!box) return;
-  if(MI.active){
-    const q=MI.list[MI.i];
-    const sc=miScore();
-    box.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'
-      +'<span class="eyebrow" style="margin:0">Mock Interview &middot; Q '+(MI.i+1)+'/'+MI.list.length+' &middot; Stage '+q.st+' <span class="pill lvl'+q.lvl+'">L'+q.lvl+'</span>'
-      +(MI.offline?' <span class="pill vbadge">OFFLINE GRADING</span>':'')+'</span>'
-      +'<span class="meta-txt">This Q so far: '+sc+'%</span></div>'
-      +'<div class="btnrow" style="margin-top:10px">'
-      +(SpeechAPI&&MI.awaiting?'<button class="btn mic-btn'+(miRec?' rec':'')+'" id="miMic">'+(miRec?'Listening... (Tap Stop)':'Speak Answer')+'</button>':'')
-      +(MI.qDone?'<button class="btn gold" id="miNext">'+(MI.i+1<MI.list.length?'Next Question':'Finish &amp; Score')+'</button>'
-        :'<button class="btn ghost" id="miSkip"'+(MI.busy?' disabled':'')+'>'+(MI.turn>0?'Stop Follow-Ups':'Skip (score 0)')+'</button>')
-      +'<button class="btn ghost" id="miQuit">End Interview</button></div>'
-      +(MI.busy?'<p class="meta-txt" style="margin-top:8px">Panel is grading your answer...</p>':'');
-    return;
-  }
-  const stOpts='<option value="all">All Stages</option>'+STAGES.map(s=>'<option value="'+s.id+'">Stage '+s.id+' - '+esc(s.name)+'</option>').join('');
-  const cur=S.miModel||MI_MODELS[0].id;
-  box.innerHTML='<div class="eyebrow">AI Mock Interview</div>'
-    +'<p style="font-size:.82rem;color:var(--muted);margin-bottom:10px">A panelist asks questions from the bank, grades each answer against the must-say points, and probes what you missed. First-answer hits score full credit, points recovered under follow-up score half.</p>'
-    +'<div class="filter-row"><select id="miStage">'+stOpts+'</select>'
-    +'<select id="miLevel"><option value="all">All Levels</option><option value="1">L1</option><option value="2">L2</option><option value="3">L3</option><option value="weak">Weakest first</option></select></div>'
-    +'<div class="filter-row"><select id="miCount"><option value="3">3 questions</option><option value="5" selected>5 questions</option><option value="8">8 questions</option></select>'
-    +'<select id="miFollow"><option value="0">No follow-ups</option><option value="1" selected>1 follow-up</option><option value="2">2 follow-ups</option></select>'
-    +'<select id="miModel">'+MI_MODELS.map(m=>'<option value="'+m.id+'"'+(m.id===cur?' selected':'')+'>'+m.label+'</option>').join('')+'</select></div>'
-    +'<button class="btn gold full" id="miStart">Start Mock Interview</button>'
-    +(MI.log.length?'<button class="btn ghost full" id="miClear" style="margin-top:8px">Back to Free Chat</button>':'')
-    +(S.mi&&S.mi.runs?'<p class="meta-txt" style="margin-top:8px">Last: '+S.mi.last+'% &middot; Best: '+S.mi.best+'% &middot; '+S.mi.runs+' runs</p>':'');
-}
-function miScore(){
-  if(!MI.list.length) return 0;
-  const q=MI.list[MI.i], tot=MI.hits.reduce((a,b)=>a+b,0);
-  return Math.round(100*tot/Math.max(1,q.must.length));
-}
-function startMock(){
-  let pool=IQ.slice();
-  const st=$('miStage').value, lv=$('miLevel').value, n=+$('miCount').value;
-  if(st!=='all') pool=pool.filter(q=>q.st===+st);
-  if(lv==='weak') pool=shuffle(pool).sort((a,b)=>(S.iv[a.id]===undefined?-1:S.iv[a.id])-(S.iv[b.id]===undefined?-1:S.iv[b.id]));
-  else{ if(lv!=='all') pool=pool.filter(q=>q.lvl===+lv); pool=shuffle(pool); }
-  if(!pool.length){showToast('No questions match that filter');return;}
-  S.miModel=$('miModel').value; save();
-  MI={active:true,list:pool.slice(0,n),i:0,turn:0,maxFollow:+$('miFollow').value,hits:[],asked:[],log:[],results:[],busy:false,awaiting:false,offline:false,qDone:false};
-  $('chips').style.display='none';
-  miAsk();
-}
-function miAsk(){
-  const q=MI.list[MI.i];
-  MI.turn=0; MI.hits=q.must.map(()=>0); MI.qDone=false; MI.awaiting=true;
-  MI.log.push({role:'sys',text:'Question '+(MI.i+1)+' of '+MI.list.length,qi:MI.i});
-  MI.log.push({role:'assistant',text:q.q,qi:MI.i});
-  renderChat(); renderMiSetup();
-  const inp=$('chatInput'); if(inp){inp.placeholder='Answer the panel as you would out loud...';}
-}
-async function miAnswer(text){
-  if(!MI.active||!MI.awaiting||MI.busy) return;
-  miStopMic();
-  const q=MI.list[MI.i];
-  MI.log.push({role:'user',text,qi:MI.i});
-  MI.awaiting=false; MI.busy=true; renderChat(); renderMiSetup();
-  const allowFollow=MI.turn<MI.maxFollow;
-  let g=null;
-  if(!MI.offline){
-    try{
-      const out=await callClaude([{role:'user',content:miGradePrompt(q,miTurnLog(),allowFollow)}],
-        {system:miSysPrompt(),model:S.miModel,maxTokens:4000,schema:miSchema()});
-      g=miParse(out);
-    }catch(e){
-      MI.offline=true;
-      const noKey=!(aiMode==='key'&&apiKey);
-      if(noKey&&$('keyCard')) $('keyCard').style.display='block';
-      MI.log.push({role:'sys',text:noKey?'No Anthropic API key saved, so the AI panelist is off. Grading with offline keyword matching instead (add a key below for AI grading).':'AI grader unavailable ('+e.message+'). Switching to offline keyword grading.',qi:MI.i});
-    }
-  }
-  if(!g) g=miLocalGrade(q,miTurnLog().filter(m=>m.role==='user').map(m=>m.text).join(' '),allowFollow);
-  if(!MI.active) return;
-  const credit=MI.turn===0?1:0.5;
-  g.covered.forEach(k=>{if(!MI.hits[k]) MI.hits[k]=credit;});
-  MI.busy=false;
-  const missing=MI.hits.some(h=>!h);
-  let fb=g.feedback;
-  if(g.wrong.length) fb+='\nIncorrect / trap: '+g.wrong.join('; ');
-  if(allowFollow&&missing&&g.followup){
-    MI.turn++;
-    MI.log.push({role:'sys',text:fb,qi:MI.i,kind:'fb'});
-    MI.log.push({role:'assistant',text:'Follow-up: '+g.followup,qi:MI.i});
-    MI.awaiting=true;
-  }else{
-    MI.log.push({role:'sys',text:fb,qi:MI.i,kind:'fb'});
-    miCloseQuestion();
-  }
-  renderChat(); renderMiSetup();
-}
-function miCloseQuestion(){
-  const q=MI.list[MI.i], sc=miScore();
-  MI.awaiting=false; MI.qDone=true;
-  const lines=q.must.map((p,k)=>(MI.hits[k]===1?'[HIT]  ':MI.hits[k]?'[LATE] ':'[MISS] ')+p);
-  MI.log.push({role:'card',qi:MI.i,text:'Score '+sc+'%\n'+lines.join('\n')+'\n\nTrap: '+q.trap+'\n\nModel answer: '+q.ans});
-  MI.results.push({id:q.id,q:q.q,score:sc});
-  S.iv[q.id]=sc; addXP(15,'Mock Interview Q'); save();
-}
-function miNext(){
-  MI.i++;
-  if(MI.i<MI.list.length){miAsk();return;}
-  const avg=Math.round(MI.results.reduce((a,r)=>a+r.score,0)/Math.max(1,MI.results.length));
-  if(!S.mi) S.mi={runs:0,best:0,last:0};
-  S.mi.runs++; S.mi.last=avg; S.mi.best=Math.max(S.mi.best,avg);
-  addXP(25,'Mock Interview Done'); save();
-  MI.log.push({role:'card',qi:-1,text:'Interview complete: '+avg+'% average'+(MI.offline?' (offline keyword grading)':'')+'\n'
-    +MI.results.map((r,k)=>(k+1)+'. '+r.score+'%  '+r.q).join('\n')+'\n\nScores are saved to the Interview readiness heat map.'});
-  miEnd(false);
-}
-function miEnd(clearLog){
-  miStopMic();
-  MI.active=false; MI.awaiting=false; MI.busy=false;
-  if(clearLog) MI.log=[];
-  $('chips').style.display='';
-  const inp=$('chatInput'); if(inp){inp.placeholder='e.g. Walk me through a savepoint critical phase...';}
-  renderChat(); renderMiSetup();
-}
-function miSkip(){
-  if(MI.busy) return;
-  if(MI.turn===0) MI.log.push({role:'user',text:'(skipped)',qi:MI.i});
-  miCloseQuestion(); renderChat(); renderMiSetup();
-}
-function miStopMic(){if(miRec){try{miRec.stop();}catch(e){} miRec=null;}}
-function miToggleMic(){
-  if(!SpeechAPI) return;
-  if(miRec){miStopMic(); renderMiSetup(); return;}
-  try{
-    const inp=$('chatInput'), base=(inp.value.trim()?inp.value.trim()+' ':'');
-    miRec=new SpeechAPI(); miRec.continuous=true; miRec.interimResults=true; miRec.lang='en-IN';
-    miRec.onresult=ev=>{let t='';for(let k=0;k<ev.results.length;k++) t+=ev.results[k][0].transcript; inp.value=base+t;};
-    miRec.onerror=()=>{miRec=null; renderMiSetup();};
-    miRec.onend=()=>{miRec=null; renderMiSetup();};
-    miRec.start(); renderMiSetup();
-  }catch(e){miRec=null; renderMiSetup();}
-}
-function sendChatInput(v){
-  if(MI.active){
-    if(MI.awaiting&&!MI.busy){miAnswer(v);return true;}
-    showToast(MI.busy?'Grading in progress...':'Tap Next Question to continue'); return false;
-  }
-  ask(v); return true;
-}
-
-/* ==========================================================================
    EVENT DELEGATION
    ========================================================================== */
 document.addEventListener('click',async ev=>{
@@ -1486,10 +1216,8 @@ document.addEventListener('click',async ev=>{
   if(t.id==='toggleHeat'){const w=$('heatWrap');w.style.display=w.style.display==='none'?'block':'none';return;}
   if(t.id==='hsDueBtn'){if(dueQuizItems().length)startQuiz('due');else gotoView('quiz');return;}
   if(t.id==='homeHeatBtn'){gotoView('learn');$('heatWrap').style.display='block';return;}
-  if(t.id==='coachFab'){gotoView('coach');return;}
   if(t.dataset.tpage!==undefined){showTopicPage(t.dataset.tpage);return;}
   if(t.dataset.gopractice){if(TP){const k=TP.names.indexOf('Practice Hands-On');if(k>=0)showTopicPage(k);}return;}
-  if(t.dataset.topiccoach){const tp=TOPICS.find(x=>x.id===t.dataset.topiccoach);gotoView('coach');if(tp){$('chatInput').value='Go deeper on '+tp.t+': ';$('chatInput').focus();}return;}
   if(t.dataset.bmopen){openSearch(':bookmarks');return;}
   if(t.id==='startCramBtn'||t.id==='ivStartCram'){startInterview('cram');return;}
   if(t.id==='openSearchBtn'){openSearch('');return;}
@@ -1526,7 +1254,6 @@ document.addEventListener('click',async ev=>{
   if(t.id==='qNext'){Q.i++;if(Q.i<Q.list.length)showQ();else finishQuiz();return;}
   if(t.id==='qQuit'||t.id==='doneBack'){goBack();return;}
   if(t.id==='doneRetry'){startQuiz(Q.mode);return;}
-  if(t.id==='qAsk'){const q=Q.list[Q.i];gotoView('coach');ask('Explain this SAP HANA question in depth: "'+q.q+'" Correct: "'+q.o[q.a]+'"');return;}
   if(t.dataset.simcat){if(!$('view-sims').classList.contains('on'))gotoView('sims');showSimList(t.dataset.simcat);return;}
   if(t.dataset.inc){startIncident(t.dataset.inc);return;}
   if(t.dataset.inctool){runIncTool(t.dataset.inctool);return;}
@@ -1574,19 +1301,6 @@ document.addEventListener('click',async ev=>{
     if(IV.i<IV.list.length){startIvTimer();renderIvQ();} else finishInterview();
     return;
   }
-  if(t.id==='ivAiGrade'){
-    const q=IV.list[IV.i], ans=($('ivTyped').value||'').trim();
-    if(ans){gotoView('coach');ask('Grade my SAP HANA interview answer for "'+q.q+'" against required points ['+q.must.join(', ')+']: '+ans);}return;
-  }
-  if(t.id==='chatSend'){const v=$('chatInput').value.trim();if(v&&sendChatInput(v))$('chatInput').value='';return;}
-  if(t.id==='miStart'){startMock();return;}
-  if(t.id==='miNext'||t.id==='miNextChat'){miNext();return;}
-  if(t.id==='miSkip'){miSkip();return;}
-  if(t.id==='miQuit'){miEnd(false);return;}
-  if(t.id==='miClear'){miEnd(true);return;}
-  if(t.id==='miMic'){miToggleMic();return;}
-  if(t.id==='keySave'){const v=$('keyInput').value.trim();if(v){apiKey=v;aiMode='key';await store.set('glh-key',v);$('keyCard').style.display='none';pushMsg('assistant','Key saved.');}return;}
-  if(t.classList.contains('chip')){ask(t.textContent);return;}
   if(t.id==='resetInitBtn'){$('resetConfirm').classList.add('on');return;}
   if(t.id==='resetCancel'){$('resetConfirm').classList.remove('on');return;}
   if(t.id==='resetDo'){
@@ -1607,8 +1321,7 @@ document.addEventListener('keydown',ev=>{
     ev.preventDefault(); openSearch('');
   }
   if(ev.key==='Enter'){
-    if(ev.target && ev.target.id==='chatInput'){const v=ev.target.value.trim(); if(v&&sendChatInput(v)) ev.target.value='';}
-    else if(ev.target && ev.target.id==='cliIn'){evalConsole();}
+    if(ev.target && ev.target.id==='cliIn'){evalConsole();}
   }
 });
 
@@ -1729,7 +1442,7 @@ function enhanceTopic(id){
   tabs.innerHTML=names.map((nm,i)=>'<button class="tp-tab" data-tpage="'+i+'">'+esc(nm)+'</button>').join('');
   secs[0].before(tabs);
   const nav=document.createElement('div'); nav.className='tp-nav';
-  nav.innerHTML='<button data-tpage="prev">&larr; Prev</button><button class="tp-coach" data-topiccoach="'+id+'" title="Ask coach about this topic">Coach</button><button class="tp-next" data-tpage="next">Next</button>';
+  nav.innerHTML='<button data-tpage="prev">&larr; Prev</button><button class="tp-next" data-tpage="next">Next</button>';
   pages[pages.length-1].after(nav);
   box.classList.add('tp-paged');
   TP={id,pages,names,i:0};
@@ -1840,7 +1553,6 @@ function renderRoute(p){
     else if(a==='interview'){gotoView('interview');p='/interview';}
     else if(a==='bank'&&typeof openBank==='function'&&STAGES.find(s=>s.id===+b)){BK.st=+b;gotoView('bank');renderBank();}
     else if(a==='quiz'){gotoView('quiz');p='/quiz';}
-    else if(a==='coach') gotoView('coach');
     else if(a==='diag'&&typeof diagStart==='function'){
       if(b==='run'&&STAGES.find(s=>s.id===+c)) diagStart(+c);
       else{gotoView('diag');p='/diag';}
@@ -1891,9 +1603,8 @@ function updateAppBar(p){
     title='Quiz & Mock';
     if(b==='run'){crumb='Quiz & Mock';title=c==='mock'?'Timed mock':(c==='due'?'Due review':'Stage '+c+' gate quiz');}
   }
-  else if(a==='coach'){title='HANA Coach';}
   else if(a==='diag'){title='Level check'; if(b==='run'){crumb='Level check';title='Stage '+c+' level check';}}
-  document.body.dataset.sec=(a==='labs'||a==='learn'||a==='interview'||a==='quiz'||a==='coach')?a:(a==='diag'?'quiz':(a==='bank'?'interview':'home'));
+  document.body.dataset.sec=(a==='labs'||a==='learn'||a==='interview'||a==='quiz')?a:(a==='diag'?'quiz':(a==='bank'?'interview':'home'));
   document.body.dataset.route=(a==='labs'&&b&&b!=='list')||(b==='run')||(b==='topic')||(a==='bank')?'deep':(a==='sims'?'labs':(a||'home'));
   $('appCrumb').textContent=crumb;
   $('appTitle').textContent=title;
@@ -1935,14 +1646,6 @@ function bootRouter(){
     if(p!=='/'){ROUTE_STACK.push(p);history.pushState({i:1},'','#'+p);}
   }
 }
-
-const CHIPS=[
-  'Walk me through a savepoint critical phase',
-  'How do I triage a 90% full /hana/log on an HSR primary?',
-  'When does a forced delta merge cause an OOM?',
-  'What changes when administering SAP HANA Cloud vs on-prem?'
-];
-$('chips').innerHTML=CHIPS.map(c=>'<button class="chip">'+esc(c)+'</button>').join('');
 
 (async function(){
   await loadState();
