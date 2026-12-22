@@ -14,6 +14,7 @@ js/data/stage1.js   Stage 1 content: topics, interview Qs, quiz, incidents, cons
 ...                 drills, detective, rapid fire, runbooks (one file per stage)
 js/data/stage8.js
 js/data/deep.js     deep-dive content per topic (DEEP.<topicId>), merged into TOPICS
+js/usage.js         study-time and AI-token counts; opt-in sharing to the parents dashboard
 js/app.js           app code: state, home, router, labs, war room, quiz, interview, coach
 ```
 
